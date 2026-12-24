@@ -1,0 +1,27 @@
+[skill]
+name = "local-doc-search"
+description = "Search user-approved local documents offline and return passages with file and line citations."
+version = "0.1.0"
+author = "myjarvis"
+safety_level = "read_only"
+timeout_seconds = 20.0
+offline_ready = true
+tags = ["offline", "rag", "citations"]
+
+[skill.input_schema]
+type = "object"
+required = ["query"]
+
+[skill.input_schema.properties.query]
+type = "string"
+minLength = 1
+
+[skill.input_schema.properties.top_k]
+type = "integer"
+minimum = 1
+maximum = 20
+
+[[skill.steps]]
+tool_name = "local_doc_search"
+arguments_template = '{"query": "{query}", "top_k": {top_k}}'
+output_key = "citations"

@@ -82,3 +82,12 @@ wave_delta_x = 0.18
 [hotkeys]
 talk = "ctrl+alt+j"
 emergency = "ctrl+alt+shift+j"
+
+[blender]
+executable = ""
+output_dir = "~/.openjarvis/blender_outputs"
+default_timeout_seconds = 120
+
+[local_docs]
+db_path = "~/.openjarvis/local_docs.db"
+max_file_mb = 5

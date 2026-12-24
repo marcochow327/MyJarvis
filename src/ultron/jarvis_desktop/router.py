@@ -16,6 +16,9 @@ from pydantic import BaseModel
 from ultron.jarvis_desktop import auto_route, perf_tracker, retention
 from ultron.jarvis_desktop.cloud_models import migrate_keys_to_dpapi
 from ultron.jarvis_desktop.command_router import CommandRouter
+from ultron.jarvis_desktop.constraints import collect_deployment_constraints
+from ultron.jarvis_desktop.local_docs import LocalDocumentIndex
+from ultron.jarvis_desktop.skills_runtime import MyJarvisSkillRuntime
 from ultron.jarvis_desktop.config import load_config, load_state
 from ultron.jarvis_desktop.conversation_store import ConversationStore
 from ultron.jarvis_desktop.hotkeys import GlobalHotkeys
@@ -57,8 +60,16 @@ _MEMORY = MemoryStore()
 _CONVERSATIONS = ConversationStore()
 _KNOWLEDGE = KnowledgeStore(cfg=_CFG)
 _OUTCOMES = OutcomeManager(cfg=_CFG)
+_LOCAL_DOCS = LocalDocumentIndex(cfg=_CFG)
+_SKILLS = MyJarvisSkillRuntime(
+    cfg=_CFG,
+    telemetry=_TELEMETRY,
+    models=_MODELS,
+    outcomes=_OUTCOMES,
+    local_docs=_LOCAL_DOCS,
+)
 _ROUTINES = RoutineScheduler(_CFG)
-_COMMANDS = CommandRouter(_CFG, memory=_MEMORY, outcomes=_OUTCOMES)
+_COMMANDS = CommandRouter(_CFG, memory=_MEMORY, outcomes=_OUTCOMES, skills=_SKILLS, local_docs=_LOCAL_DOCS)
 _WEB_BRIDGE = WebBridgeManager()
 _SSE_QUEUES: list[asyncio.Queue[tuple[str, Any]]] = []
 _MAIN_LOOP: asyncio.AbstractEventLoop | None = None
@@ -92,6 +103,7 @@ def _do_emergency_stop() -> dict[str, Any]:
     global _EMERGENCY_TS
     _EMERGENCY_TS = time.time()
     cancelled = _COMMANDS.cancel_all_pending()
+    cancelled += _SKILLS.cancel_all()
     try:
         from ultron.server import pilot_mode
 
@@ -574,3 +586,90 @@ router.include_router(_privacy_router.router)
 router.include_router(_workspace_router.router)
 router.include_router(_conversations_router.router)
 router.include_router(_knowledge_router.router)
+
+
+class SkillRunReq(BaseModel):
+    inputs: dict[str, Any] = {}
+    timeout_seconds: float | None = None
+    local_only: bool | None = None
+    approved: bool = False
+
+
+class DocIndexReq(BaseModel):
+    path: str
+
+
+class DocSearchReq(BaseModel):
+    query: str
+    top_k: int = 5
+    root_filter: str | None = None
+
+
+class DocSourceReq(BaseModel):
+    source_path: str
+
+
+@router.get("/skills")
+def list_jarvis_skills() -> dict[str, Any]:
+    return {"skills": _SKILLS.list_skills()}
+
+
+@router.post("/skills/{skill_name}/run")
+async def run_jarvis_skill(skill_name: str, req: SkillRunReq) -> dict[str, Any]:
+    res = await asyncio.to_thread(
+        _SKILLS.run_skill,
+        skill_name,
+        req.inputs,
+        timeout_seconds=req.timeout_seconds,
+        local_only=req.local_only,
+        approved=req.approved,
+    )
+    _broadcast("actions", _COMMANDS.list_log())
+    return res
+
+
+@router.post("/skills/jobs/{job_id}/cancel")
+def cancel_jarvis_skill_job(job_id: str) -> dict[str, Any]:
+    ok = _SKILLS.cancel_job(job_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail=f"找不到進行中的技能任務：{job_id}")
+    return {"ok": True, "job_id": job_id}
+
+
+@router.get("/system/constraints")
+async def get_system_constraints() -> dict[str, Any]:
+    return await asyncio.to_thread(
+        collect_deployment_constraints, _CFG, telemetry=_TELEMETRY, models=_MODELS, probe_cli=True
+    )
+
+
+@router.get("/docs/roots")
+def list_local_doc_roots() -> dict[str, Any]:
+    return {"roots": _LOCAL_DOCS.list_roots(), "stats": _LOCAL_DOCS.stats()}
+
+
+@router.post("/docs/index")
+async def index_local_docs(req: DocIndexReq) -> dict[str, Any]:
+    try:
+        return await asyncio.to_thread(_LOCAL_DOCS.index_root, req.path)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/docs/search")
+async def search_local_docs(req: DocSearchReq) -> dict[str, Any]:
+    return await asyncio.to_thread(
+        _LOCAL_DOCS.search, req.query, top_k=req.top_k, root_filter=req.root_filter
+    )
+
+
+@router.delete("/docs/source")
+def remove_local_doc_source(req: DocSourceReq) -> dict[str, Any]:
+    return _LOCAL_DOCS.remove_source(req.source_path)
+
+
+@router.delete("/docs")
+def clear_local_docs() -> dict[str, Any]:
+    return _LOCAL_DOCS.clear_index()

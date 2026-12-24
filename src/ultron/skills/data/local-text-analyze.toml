@@ -1,0 +1,22 @@
+[skill]
+name = "local-text-analyze"
+description = "Analyze local text offline for word, line, CJK character counts, headings, and TODO items."
+version = "0.1.0"
+author = "myjarvis"
+safety_level = "read_only"
+timeout_seconds = 10.0
+offline_ready = true
+tags = ["offline", "text"]
+
+[skill.input_schema]
+type = "object"
+required = ["text"]
+
+[skill.input_schema.properties.text]
+type = "string"
+minLength = 1
+
+[[skill.steps]]
+tool_name = "local_text_analyze"
+arguments_template = '{"text": "{text}"}'
+output_key = "analysis"

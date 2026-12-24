@@ -199,6 +199,23 @@ def run_all_checks(
     add("KWS 喚醒詞預篩選", bool(kws_st["ready"]), f"就緒（{kws_st['model_dir']}）" if kws_st["ready"] else kws_st["error"])
     add("本機 API 防護與 DPAPI", True, "Origin + X-Jarvis-Token CSRF 防護及 Windows DPAPI 金鑰加密就緒")
 
+    # 17. 本機技能合約、文件索引與 Blender 3D（選用）
+    try:
+        from ultron.jarvis_desktop.constraints import detect_blender
+        from ultron.skills.loader import discover_skills, get_bundled_skills_dir
+
+        bundled_cnt = len(discover_skills(get_bundled_skills_dir()))
+        add("本機技能合約 (Skills)", bundled_cnt > 0, f"已載入 {bundled_cnt} 個內建技能")
+        bl = detect_blender(cfg)
+        add(
+            "Blender 3D 離線創作",
+            bool(bl.get("installed")),
+            f"就緒（{bl.get('version')}）" if bl.get("installed") else str(bl.get("error") or "未安裝"),
+            required=False,
+        )
+    except Exception as exc:
+        add("本機技能合約 (Skills)", False, f"檢查失敗：{exc}")
+
     return {
         "ok": all(r["ok"] for r in results if r["required"]),
         "items": results,

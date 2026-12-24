@@ -1,4 +1,4 @@
-"""Unified local skill runtime for MyJarvis built on SkillManager."""
+"""Unified local skill runtime for MyJarvis built on OpenUltron SkillManager."""
 
 from __future__ import annotations
 
@@ -268,7 +268,7 @@ def _register_desktop_tools(
 
 
 class MyJarvisSkillRuntime:
-    """Connects SkillManager + ToolRegistry to MyJarvis desktop."""
+    """Connects OpenUltron SkillManager + ToolRegistry to MyJarvis desktop."""
 
     def __init__(
         self,
