@@ -1,0 +1,23 @@
+[skill]
+name = "local-folder-organize"
+description = "Build a reversible folder organization preview plan (requires user approval before execution)."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "approval_gated"
+timeout_seconds = 30.0
+offline_ready = true
+tags = ["offline", "filesystem", "organize"]
+
+[skill.input_schema]
+type = "object"
+required = ["folder"]
+
+[skill.input_schema.properties.folder]
+type = "string"
+minLength = 1
+description = "Target folder path to organize."
+
+[[skill.steps]]
+tool_name = "local_folder_organize_plan"
+arguments_template = '{"folder": "{folder}"}'
+output_key = "plan"

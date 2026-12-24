@@ -10,7 +10,7 @@ local_only = false
 disable_cloud = false
 disable_gmail_calendar = true
 state_file = "~/.openjarvis/jarvis_desktop_state.json"
-agent_status_file = "agent-hud/agent-status.json"
+agent_status_file = "~/.openjarvis/agent-status.json"
 default_workspace = "holo"
 
 [vpn]

@@ -17,6 +17,7 @@ from ultron.jarvis_desktop import auto_route, perf_tracker, retention
 from ultron.jarvis_desktop.cloud_models import migrate_keys_to_dpapi
 from ultron.jarvis_desktop.command_router import CommandRouter
 from ultron.jarvis_desktop.constraints import collect_deployment_constraints
+from ultron.jarvis_desktop.gpu_lease import GpuLeaseManager
 from ultron.jarvis_desktop.local_docs import LocalDocumentIndex
 from ultron.jarvis_desktop.skills_runtime import MyJarvisSkillRuntime
 from ultron.jarvis_desktop.config import load_config, load_state
@@ -61,12 +62,15 @@ _CONVERSATIONS = ConversationStore()
 _KNOWLEDGE = KnowledgeStore(cfg=_CFG)
 _OUTCOMES = OutcomeManager(cfg=_CFG)
 _LOCAL_DOCS = LocalDocumentIndex(cfg=_CFG)
+_GPU_LEASE = GpuLeaseManager(telemetry=_TELEMETRY, models=_MODELS, tts=_TTS)
 _SKILLS = MyJarvisSkillRuntime(
     cfg=_CFG,
     telemetry=_TELEMETRY,
     models=_MODELS,
     outcomes=_OUTCOMES,
     local_docs=_LOCAL_DOCS,
+    memory=_MEMORY,
+    gpu_lease=_GPU_LEASE,
 )
 _ROUTINES = RoutineScheduler(_CFG)
 _COMMANDS = CommandRouter(_CFG, memory=_MEMORY, outcomes=_OUTCOMES, skills=_SKILLS, local_docs=_LOCAL_DOCS)
@@ -607,6 +611,28 @@ class DocSearchReq(BaseModel):
 
 class DocSourceReq(BaseModel):
     source_path: str
+
+
+class AgentUpdateReq(BaseModel):
+    status: str | None = None
+    task: str | None = None
+    progress: int | None = None
+    delta_progress: int | None = None
+    reset: bool = False
+
+
+@router.post("/agents/{agent_id}")
+def update_jarvis_agent(agent_id: str, req: AgentUpdateReq) -> dict[str, Any]:
+    if req.reset:
+        data = _TELEMETRY.reset_agent(agent_id)
+    elif req.delta_progress is not None:
+        data = _TELEMETRY.adjust_agent_progress(agent_id, req.delta_progress)
+    else:
+        data = _TELEMETRY.update_agent(
+            agent_id, status=req.status, task=req.task, progress=req.progress
+        )
+    _broadcast("agents", data)
+    return data
 
 
 @router.get("/skills")

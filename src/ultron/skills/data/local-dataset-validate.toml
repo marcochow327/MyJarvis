@@ -1,22 +1,23 @@
+[skill]
 name = "local-dataset-validate"
-description = "Validate a local JSONL training dataset against MyJarvis OFF-06 schema, leakage, and safety policies (read-only)."
+description = "Validate a local JSONL training dataset against MyJarvis OFF-06 schema, leakage, and safety policies (read-only, offline)."
 version = "1.0.0"
+author = "myjarvis"
 safety_level = "read_only"
+timeout_seconds = 30.0
 offline_ready = true
-timeout_seconds = 30
-tags = ["dataset", "off-06", "quality", "offline"]
-required_capabilities = []
+tags = ["offline", "dataset", "off-06", "quality"]
 
-[input_schema]
+[skill.input_schema]
 type = "object"
 required = ["path"]
 
-[input_schema.properties.path]
+[skill.input_schema.properties.path]
 type = "string"
 minLength = 1
 description = "Path to the JSONL dataset file to validate."
 
-[[steps]]
-id = "validate"
-tool = "local_dataset_validate"
-args = { path = "{{path}}" }
+[[skill.steps]]
+tool_name = "local_dataset_validate"
+arguments_template = '{"path": "{path}"}'
+output_key = "validation"

@@ -45,7 +45,7 @@
 - **API 防護、DPAPI 與效能遙測**：
   - 本機 API 受 `Origin` ＋ `X-Jarvis-Token` CSRF 防護，雲端 API Key 以 **Windows DPAPI** 加密儲存，狀態檔採用線程鎖與原子寫入。
   - 支援 30 / 90 / 180 天資料保留政策與一鍵清除記憶／雲端紀錄／操作日誌。
-  - 整合 `agent-hud`（CPU、RAM、GPU、VRAM 百分比長條及 Agent 狀態）、效能遙測圖表（STT / TTFT / LLM / TTS 延遲與 VRAM 峰值）及 Windows 系統匣常駐程式 `MyJarvisTray.exe`。
+  - 整合系統資源遙測（CPU、RAM、GPU、VRAM 百分比長條及 Agent 狀態）、效能遙測圖表（STT / TTFT / LLM / TTS 延遲與 VRAM 峰值）及 Windows 系統匣常駐程式 `MyJarvisTray.exe`。
 
 ---
 
@@ -113,7 +113,6 @@
 | `src/ultron/` | MyJarvis 核心引擎、Agent、記憶、排程、Pilot 與 FastAPI 伺服器 |
 | `frontend/` | React + TypeScript + Three.js 全息指揮艙前端原始碼 |
 | `jarvis-chrome-bridge/` | Chrome 擴充功能（免 API Key 橋接 Gemini / Grok / Muse） |
-| `agent-hud/` | 系統資源與 Agent 狀態檔案（`agent-status.json`） |
 | `rust/` | 原生 Rust 擴充模組（`openjarvis_rust`） |
 | `tests/` | Python 單元測試與整合測試套件 |
 | `.github/workflows/jarvis-ci.yml` | GitHub Actions CI 自動化測試與建置工作流 |

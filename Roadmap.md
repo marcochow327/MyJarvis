@@ -411,7 +411,8 @@ Update this roadmap only when a task is actually implemented and verified. For e
 - **OFF-05 — Local document retrieval with citations**: Completed (`src/ultron/jarvis_desktop/local_docs.py`, `src/ultron/skills/data/local-doc-search.toml`, `tests/jarvis_desktop/test_local_docs.py`). Reuses `KnowledgeStore` (SQLite + FTS5) with CJK/Cantonese bigram tokenization, line-level citations, secret/binary exclusion, stale-file pruning, and `remove_source` / `clear_index`.
 <<<<<<< HEAD
 - **OFF-06 — Dataset format and quality checks**: Completed (`src/ultron/jarvis_desktop/dataset_curator.py`, `src/ultron/skills/data/local-dataset-validate.toml`, `docs/dataset_format.md`, `tests/jarvis_desktop/test_dataset_curator.py`). Versioned JSONL schema (`1.0`), deterministic validation, train-split review/license gates, duplicate/near-duplicate detection, train/eval/benchmark leakage checks, and secret/PII/unsafe-payload rejection.
-- **Next (Approval-Gated)**: `OFF-07+` (pilot dataset & local LLM fine-tuning), **Phase 4** (`3DE-01`–`3DE-04` GLB/character pipeline), **Phase 5** (`MAP-01`–`MAP-04` game maps & MapBible), and **Phase 6** (`MED-01`–`MED-05` LocModel image/video/LoRA studio).
+- **MED-01 — Shared GPU / VRAM lease coordinator**: Completed (`src/ultron/jarvis_desktop/gpu_lease.py`, `src/ultron/skills/data/local-gpu-status.toml`, `tests/jarvis_desktop/test_gpu_lease_and_skills.py`). Single-owner GPU/VRAM lease manager that unloads active LLM/TTS workers and checks free VRAM before heavy GPU jobs.
+- **Next (Approval-Gated)**: `OFF-07+` (pilot dataset & local LLM fine-tuning), **Phase 4** (`3DE-01`–`3DE-04` GLB/character pipeline), **Phase 5** (`MAP-01`–`MAP-04` game maps & MapBible), and **Phase 6** (`MED-02`–`MED-05` LocModel image/video/LoRA studio).
 
 >>>>>>> Stashed changes
 =======

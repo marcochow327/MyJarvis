@@ -1,0 +1,34 @@
+[skill]
+name = "local-agent-status"
+description = "List, update progress, or reset MyJarvis local Agent task status (reversible, offline)."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "reversible"
+timeout_seconds = 15.0
+offline_ready = true
+tags = ["offline", "agents", "hud"]
+
+[skill.input_schema]
+type = "object"
+
+[skill.input_schema.properties.action]
+type = "string"
+enum = ["list", "update", "reset"]
+default = "list"
+
+[skill.input_schema.properties.agent_id]
+type = "string"
+default = "jarvis"
+
+[skill.input_schema.properties.status]
+type = "string"
+default = ""
+
+[skill.input_schema.properties.task]
+type = "string"
+default = ""
+
+[[skill.steps]]
+tool_name = "local_agent_manage"
+arguments_template = '{"action": "{action}", "agent_id": "{agent_id}", "status": "{status}", "task": "{task}"}'
+output_key = "agents"

@@ -38,6 +38,8 @@ def _register_desktop_tools(
     telemetry: Any = None,
     models: Any = None,
     outcomes: Any = None,
+    memory: Any = None,
+    gpu_lease: Any = None,
 ) -> None:
     if not ToolRegistry.contains("local_system_inspect"):
 
@@ -266,6 +268,182 @@ def _register_desktop_tools(
                     metadata={"structured": report},
                 )
 
+    if not ToolRegistry.contains("local_memory_search"):
+
+        @ToolRegistry.register("local_memory_search")
+        class LocalMemorySearchTool(BaseTool):
+            tool_id = "local_memory_search"
+            is_local = True
+
+            @property
+            def spec(self) -> ToolSpec:
+                return ToolSpec(
+                    name="local_memory_search",
+                    description="Search MyJarvis long-term SQLite memory store offline.",
+                    parameters={
+                        "type": "object",
+                        "properties": {
+                            "query": {"type": "string", "minLength": 1},
+                            "limit": {"type": "integer", "minimum": 1, "maximum": 50},
+                        },
+                        "required": ["query"],
+                    },
+                    category="memory",
+                    safety_level="read_only",
+                    strict_schema=True,
+                )
+
+            def execute(self, **params: Any) -> ToolResult:
+                if memory is None:
+                    return ToolResult(
+                        tool_name="local_memory_search",
+                        content="MemoryStore 未就緒。",
+                        success=False,
+                        metadata={"error_code": "unavailable"},
+                    )
+                q = str(params.get("query", "")).strip()
+                limit = int(params.get("limit") or 5)
+                hits = memory.search(q, limit=limit) if hasattr(memory, "search") else []
+                summary = f"找到 {len(hits)} 條相關長期記憶。"
+                return ToolResult(
+                    tool_name="local_memory_search",
+                    content=summary,
+                    success=True,
+                    metadata={"structured": {"query": q, "hits": hits}},
+                )
+
+    if not ToolRegistry.contains("local_agent_manage"):
+
+        @ToolRegistry.register("local_agent_manage")
+        class LocalAgentManageTool(BaseTool):
+            tool_id = "local_agent_manage"
+            is_local = True
+
+            @property
+            def spec(self) -> ToolSpec:
+                return ToolSpec(
+                    name="local_agent_manage",
+                    description="List, update, or reset MyJarvis local Agent task status.",
+                    parameters={
+                        "type": "object",
+                        "properties": {
+                            "action": {"type": "string", "enum": ["list", "update", "reset"]},
+                            "agent_id": {"type": "string"},
+                            "status": {"type": "string"},
+                            "task": {"type": "string"},
+                        },
+                    },
+                    category="agents",
+                    safety_level="reversible",
+                    strict_schema=True,
+                )
+
+            def execute(self, **params: Any) -> ToolResult:
+                if telemetry is None:
+                    return ToolResult(
+                        tool_name="local_agent_manage",
+                        content="TelemetryHub 未就緒。",
+                        success=False,
+                        metadata={"error_code": "unavailable"},
+                    )
+                action = str(params.get("action") or "list")
+                agent_id = str(params.get("agent_id") or "jarvis").strip() or "jarvis"
+                if action == "reset":
+                    data = telemetry.reset_agent(agent_id)
+                    msg = f"已重置 Agent「{agent_id}」。"
+                elif action == "update":
+                    st = str(params.get("status") or "").strip() or None
+                    tk = str(params.get("task") or "").strip() or None
+                    data = telemetry.update_agent(agent_id, status=st, task=tk)
+                    msg = f"已更新 Agent「{agent_id}」狀態。"
+                else:
+                    data = telemetry.read_agents()
+                    msg = f"目前共有 {len(data.get('agents', []))} 個 Agent。"
+                return ToolResult(
+                    tool_name="local_agent_manage",
+                    content=msg,
+                    success=True,
+                    metadata={"structured": data},
+                )
+
+    if not ToolRegistry.contains("local_benchmark_summary"):
+
+        @ToolRegistry.register("local_benchmark_summary")
+        class LocalBenchmarkSummaryTool(BaseTool):
+            tool_id = "local_benchmark_summary"
+            is_local = True
+
+            @property
+            def spec(self) -> ToolSpec:
+                return ToolSpec(
+                    name="local_benchmark_summary",
+                    description="Summarize the MyJarvis OFF-01 offline benchmark dataset.",
+                    parameters={"type": "object", "properties": {}},
+                    category="eval",
+                    safety_level="read_only",
+                    strict_schema=True,
+                )
+
+            def execute(self, **params: Any) -> ToolResult:
+                bench_path = PROJECT_ROOT / "configs" / "benchmarks" / "offline_v1.json"
+                if not bench_path.exists():
+                    return ToolResult(
+                        tool_name="local_benchmark_summary",
+                        content="找不到 offline_v1.json。",
+                        success=False,
+                        metadata={"error_code": "not_found"},
+                    )
+                data = json.loads(bench_path.read_text(encoding="utf-8"))
+                cases = data.get("cases", [])
+                cats: dict[str, int] = {}
+                langs: dict[str, int] = {}
+                for c in cases:
+                    cat = str(c.get("category", "unknown"))
+                    lang = str(c.get("language", "unknown"))
+                    cats[cat] = cats.get(cat, 0) + 1
+                    langs[lang] = langs.get(lang, 0) + 1
+                summary = f"OFF-01 基準測試共 {len(cases)} 題，涵蓋 {len(cats)} 個類別。"
+                return ToolResult(
+                    tool_name="local_benchmark_summary",
+                    content=summary,
+                    success=True,
+                    metadata={"structured": {"total": len(cases), "categories": cats, "languages": langs}},
+                )
+
+    if not ToolRegistry.contains("local_gpu_status"):
+
+        @ToolRegistry.register("local_gpu_status")
+        class LocalGpuStatusTool(BaseTool):
+            tool_id = "local_gpu_status"
+            is_local = True
+
+            @property
+            def spec(self) -> ToolSpec:
+                return ToolSpec(
+                    name="local_gpu_status",
+                    description="Inspect GPU/VRAM telemetry and single-owner GPU lease status.",
+                    parameters={"type": "object", "properties": {}},
+                    category="system",
+                    safety_level="read_only",
+                    strict_schema=True,
+                )
+
+            def execute(self, **params: Any) -> ToolResult:
+                if gpu_lease is not None:
+                    st = gpu_lease.status()
+                elif telemetry is not None:
+                    st = {"busy": False, "active_lease": None, "gpu": telemetry.query_gpu()}
+                else:
+                    st = {"busy": False, "active_lease": None, "gpu": {}}
+                gpu = st.get("gpu", {})
+                msg = f"GPU: {gpu.get('gpu_name', '未偵測')} | VRAM: {gpu.get('vram_used_mib', 0)}/{gpu.get('vram_total_mib', 0)} MiB | 佔用中: {st.get('busy', False)}"
+                return ToolResult(
+                    tool_name="local_gpu_status",
+                    content=msg,
+                    success=True,
+                    metadata={"structured": st},
+                )
+
 
 class MyJarvisSkillRuntime:
     """Connects OpenUltron SkillManager + ToolRegistry to MyJarvis desktop."""
@@ -278,6 +456,8 @@ class MyJarvisSkillRuntime:
         models: Any = None,
         outcomes: Any = None,
         local_docs: LocalDocumentIndex | None = None,
+        memory: Any = None,
+        gpu_lease: Any = None,
     ) -> None:
         self._cfg = cfg or load_config()
         self._bus = EventBus(record_history=False)
@@ -291,6 +471,8 @@ class MyJarvisSkillRuntime:
             telemetry=telemetry,
             models=models,
             outcomes=outcomes,
+            memory=memory,
+            gpu_lease=gpu_lease,
         )
 
         allowed_read_dirs = [
@@ -313,6 +495,10 @@ class MyJarvisSkillRuntime:
             "local_doc_manage",
             "blender_scene_create",
             "local_dataset_validate",
+            "local_memory_search",
+            "local_agent_manage",
+            "local_benchmark_summary",
+            "local_gpu_status",
         ):
             if ToolRegistry.contains(key):
                 tools.append(ToolRegistry.create(key))

@@ -105,7 +105,8 @@ class DatasetCuratorTests(unittest.TestCase):
             rt = MyJarvisSkillRuntime()
             res = rt.run_skill("local-dataset-validate", {"path": str(p)}, local_only=True)
             self.assertTrue(res["ok"])
-            self.assertEqual(res["skill"], "local-dataset-validate")
+            self.assertIn("通過", res["content"])
+            self.assertEqual(res["structured"]["valid_count"], 1)
 
 
 if __name__ == "__main__":

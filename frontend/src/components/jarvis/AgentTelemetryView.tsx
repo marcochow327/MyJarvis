@@ -30,6 +30,10 @@ export function AgentTelemetryView({
     recent: { ts: string; kind: string; duration_ms: number; ttft_ms?: number; model?: string; vram_mib?: number }[];
     stats: { stt_avg_ms: number; llm_avg_ms: number; llm_ttft_avg_ms: number; tts_avg_ms: number; vram_peak_mib: number; count: number };
   } | null>(null);
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [agentQuery, setAgentQuery] = useState('');
+  const [editingAgentId, setEditingAgentId] = useState<string | null>(null);
+  const [editingTaskText, setEditingTaskText] = useState('');
 
   const loadPerf = useCallback(async () => {
     try {
@@ -58,11 +62,27 @@ export function AgentTelemetryView({
     { label: '本機網路介面', val: '離線安全', sub: metrics?.networkText ?? '--', pct: 100, color: 'text-sky-400 border-sky-500/40' },
   ];
   const resourcePressure = assessResourcePressure(metrics);
+  const filteredAgents = agents.filter((ag) => {
+    if (statusFilter !== 'all' && ag.status !== statusFilter) return false;
+    const q = agentQuery.trim().toLowerCase();
+    if (!q) return true;
+    return ag.name.toLowerCase().includes(q) || ag.task.toLowerCase().includes(q);
+  });
+
+  const updateAgent = async (agentId: string, body: Record<string, unknown>) => {
+    try {
+      await jarvisFetch(`/api/jarvis/agents/${encodeURIComponent(agentId)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    } catch { /* ignore */ }
+  };
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto rounded-xl border border-cyan-500/25 bg-slate-950/80 p-4">
       <div>
-        <h2 className="text-base font-bold text-cyan-200">系統資源戰情監控（整合 agent-hud）</h2>
+        <h2 className="text-base font-bold text-cyan-200">MyJarvis 系統資源與 Agent 戰情監控</h2>
         <p className="text-xs text-slate-400">即時監察 GPU／VRAM、RAM、SSD 與本機 Agent 任務狀態；資源緊張時先提示，不會自行卸載模型。</p>
       </div>
 
@@ -97,10 +117,42 @@ export function AgentTelemetryView({
       </div>
 
       <div className="mt-1">
-        <h3 className="mb-2 text-sm font-semibold text-slate-200">Agent 任務狀態（來自 agent-hud/agent-status.json）</h3>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-slate-200">Agent 任務狀態</h3>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <input
+              type="text"
+              value={agentQuery}
+              onChange={(e) => setAgentQuery(e.target.value)}
+              placeholder="搜尋 Agent 或任務..."
+              className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100 outline-none focus:border-cyan-500"
+            />
+            {[
+              ['all', '全部'],
+              ['working', '執行中'],
+              ['waiting', '等你確認'],
+              ['idle', '待機'],
+              ['done', '已完成'],
+            ].map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setStatusFilter(id)}
+                className={`rounded border px-2 py-0.5 text-[11px] ${
+                  statusFilter === id
+                    ? 'border-cyan-400 bg-cyan-500/20 text-cyan-100'
+                    : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="grid grid-cols-2 gap-3">
-          {agents.map((ag) => {
+          {filteredAgents.map((ag) => {
             const st = STATUS_STYLE[ag.status] || STATUS_STYLE.idle;
+            const isEditing = editingAgentId === ag.id;
             return (
               <div key={ag.id} className="flex flex-col gap-2 rounded-xl border border-slate-800 bg-slate-900/70 p-3">
                 <div className="flex items-center justify-between">
@@ -113,12 +165,47 @@ export function AgentTelemetryView({
                     {st.label}
                   </button>
                 </div>
-                <div className="text-xs text-slate-300 line-clamp-2">{ag.task}</div>
+                {isEditing ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      setEditingAgentId(null);
+                      void updateAgent(ag.id, { task: editingTaskText });
+                    }}
+                    className="flex items-center gap-1"
+                  >
+                    <input
+                      type="text"
+                      value={editingTaskText}
+                      onChange={(e) => setEditingTaskText(e.target.value)}
+                      className="min-w-0 flex-1 rounded border border-cyan-500/50 bg-slate-950 px-2 py-1 text-xs text-slate-100 outline-none"
+                    />
+                    <button type="submit" className="rounded bg-cyan-500 px-2 py-1 text-[11px] font-semibold text-slate-950">儲存</button>
+                    <button type="button" onClick={() => setEditingAgentId(null)} className="rounded border border-slate-700 px-2 py-1 text-[11px] text-slate-300">取消</button>
+                  </form>
+                ) : (
+                  <div className="text-xs text-slate-300 line-clamp-2">{ag.task}</div>
+                )}
                 <div className="flex items-center gap-2 text-[11px] text-slate-400">
                   <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-800">
                     <div className="h-full bg-cyan-400" style={{ width: `${ag.progress}%` }} />
                   </div>
                   <span>{ag.progress}%</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]">
+                  <button type="button" onClick={() => void updateAgent(ag.id, { delta_progress: -20 })} className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-slate-200 hover:border-cyan-500/40">-20%</button>
+                  <button type="button" onClick={() => void updateAgent(ag.id, { delta_progress: 20 })} className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-slate-200 hover:border-cyan-500/40">+20%</button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingAgentId(ag.id);
+                      setEditingTaskText(ag.task);
+                    }}
+                    className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-slate-200 hover:border-cyan-500/40"
+                  >
+                    編輯
+                  </button>
+                  <button type="button" onClick={() => void updateAgent(ag.id, { reset: true })} className="rounded border border-rose-500/40 bg-rose-500/10 px-2 py-0.5 text-rose-200 hover:bg-rose-500/20">重置</button>
                 </div>
               </div>
             );

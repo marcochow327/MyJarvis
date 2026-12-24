@@ -1,4 +1,4 @@
-"""整合 agent-hud 的系統資源監控（CPU/RAM/GPU/VRAM/SSD/網路）與 Agent 狀態中心。"""
+"""MyJarvis 系統資源監控（CPU/RAM/GPU/VRAM/SSD/網路）與 Agent 狀態中心。"""
 
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ class TelemetryHub:
         psutil.cpu_percent(interval=None)
 
     def _agent_status_path(self) -> Path:
-        raw = self._cfg.get("app", {}).get("agent_status_file", "agent-hud/agent-status.json")
+        raw = self._cfg.get("app", {}).get("agent_status_file", "~/.openjarvis/agent-status.json")
         return resolve_path(raw)
 
     def read_agents(self) -> dict[str, Any]:
@@ -129,6 +129,26 @@ class TelemetryHub:
             tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
             os.replace(tmp, path)
             return data
+
+    def reset_agent(self, agent_id: str) -> dict[str, Any]:
+        return self.update_agent(agent_id, status="idle", task="等待指派任務...", progress=0)
+
+    def adjust_agent_progress(self, agent_id: str, delta: int) -> dict[str, Any]:
+        data = self.read_agents()
+        current_progress = 0
+        current_status = "idle"
+        for ag in data.get("agents", []):
+            if ag.get("id") == agent_id:
+                current_progress = int(ag.get("progress", 0))
+                current_status = str(ag.get("status", "idle"))
+                break
+        new_progress = max(0, min(100, current_progress + int(delta)))
+        new_status = current_status
+        if new_progress >= 100:
+            new_status = "done"
+        elif new_progress > 0 and current_status == "idle":
+            new_status = "working"
+        return self.update_agent(agent_id, status=new_status, progress=new_progress)
 
     def close(self) -> None:
         if self._nvml is not None:
