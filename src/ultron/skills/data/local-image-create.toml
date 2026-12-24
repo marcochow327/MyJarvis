@@ -1,0 +1,28 @@
+[skill]
+name = "local-image-create"
+description = "Generate concept art or character turnaround images offline using LocModel sd-cli.exe (reversible, GPU-leased)."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "reversible"
+timeout_seconds = 180.0
+offline_ready = true
+tags = ["offline", "media", "image", "locmodel"]
+
+[skill.input_schema]
+type = "object"
+required = ["prompt"]
+
+[skill.input_schema.properties.prompt]
+type = "string"
+minLength = 1
+description = "Image generation prompt."
+
+[skill.input_schema.properties.preset]
+type = "string"
+enum = ["concept_art", "character_turnaround", "seamless_pbr_texture", "ui_icon", "photo_realistic"]
+default = "concept_art"
+
+[[skill.steps]]
+tool_name = "local_image_create"
+arguments_template = '{"prompt": "{prompt}", "preset": "{preset}"}'
+output_key = "image"

@@ -1,0 +1,23 @@
+[skill]
+name = "video-probe"
+description = "Inspect a local video file's duration, resolution, FPS, codecs, and size using ffprobe (read-only, offline)."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "read_only"
+timeout_seconds = 20.0
+offline_ready = true
+tags = ["offline", "video", "ffmpeg", "probe"]
+
+[skill.input_schema]
+type = "object"
+required = ["path"]
+
+[skill.input_schema.properties.path]
+type = "string"
+minLength = 1
+description = "Path to the video file."
+
+[[skill.steps]]
+tool_name = "video_probe"
+arguments_template = '{"path": "{path}"}'
+output_key = "video_info"

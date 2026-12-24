@@ -1,0 +1,22 @@
+[skill]
+name = "video-concat"
+description = "Concatenate multiple local video clips into a single MP4 using FFmpeg (reversible, offline)."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "reversible"
+timeout_seconds = 240.0
+offline_ready = true
+tags = ["offline", "video", "ffmpeg", "merge"]
+
+[skill.input_schema]
+type = "object"
+required = ["clip_paths"]
+
+[skill.input_schema.properties.clip_paths]
+type = "array"
+description = "List of video file paths to concatenate."
+
+[[skill.steps]]
+tool_name = "video_concat"
+arguments_template = '{"clip_paths": {clip_paths}}'
+output_key = "merged_video"

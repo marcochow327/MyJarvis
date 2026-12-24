@@ -1,0 +1,14 @@
+[skill]
+name = "brag-env-check"
+description = "Check local Brag & Hyperframes launch-video environment (Node, FFmpeg, Chrome, music tracks) (read-only, offline)."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "read_only"
+timeout_seconds = 15.0
+offline_ready = true
+tags = ["offline", "brag", "video", "hyperframes"]
+
+[[skill.steps]]
+tool_name = "brag_env_check"
+arguments_template = '{}'
+output_key = "brag_env"

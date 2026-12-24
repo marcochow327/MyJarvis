@@ -1,0 +1,23 @@
+[skill]
+name = "mapbible-contract-validate"
+description = "Validate a staging map_manifest.json and .glb assets against MapBible's coordinate, marker, and budget contract (read-only, offline)."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "read_only"
+timeout_seconds = 20.0
+offline_ready = true
+tags = ["offline", "mapbible", "3d", "qa"]
+
+[skill.input_schema]
+type = "object"
+required = ["manifest_path"]
+
+[skill.input_schema.properties.manifest_path]
+type = "string"
+minLength = 1
+description = "Path to the staging map_manifest.json file."
+
+[[skill.steps]]
+tool_name = "mapbible_contract_validate"
+arguments_template = '{"manifest_path": "{manifest_path}"}'
+output_key = "mapbible_qa"

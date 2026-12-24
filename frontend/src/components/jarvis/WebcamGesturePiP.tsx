@@ -394,15 +394,16 @@ export function WebcamGesturePiP({
   }, [cameraOn, retrySeq]);
 
   return (
-    <div className={`jarvis-chamfer jarvis-corner-ticks z-10 flex shrink-0 flex-col gap-2 p-2.5 ${
-      projectionVisible ? 'w-[175%]' : 'w-full'
-    }`}>
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-xs">
-          <span className={`h-2.5 w-2.5 rounded-full ${cameraOn ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-rose-500'}`} />
+    <div
+      data-projection-visible={projectionVisible ? 'true' : 'false'}
+      className="jarvis-chamfer jarvis-corner-ticks z-10 flex w-full shrink-0 flex-col gap-1.5 p-2"
+    >
+      <div className="flex items-center justify-between gap-1">
+        <div className="flex items-center gap-1.5 text-[11px]">
+          <span className={`h-2 w-2 rounded-full ${cameraOn ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-rose-500'}`} />
           <span className="font-semibold text-slate-200">手勢鏡頭</span>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={() => {
@@ -414,7 +415,7 @@ export function WebcamGesturePiP({
                 setStatusText(next && segmenterReady ? '虛擬空間手勢追蹤中（本機）' : '手勢追蹤運行中（本機）');
               }
             }}
-            className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium ${
+            className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium ${
               virtualBg
                 ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/45'
                 : 'bg-slate-800 text-slate-400 border border-slate-700'
@@ -427,27 +428,27 @@ export function WebcamGesturePiP({
           <button
             type="button"
             onClick={onToggleCamera}
-            className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium ${
+            className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium ${
               cameraOn ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-slate-800 text-slate-300 border border-slate-700'
             }`}
           >
-            {cameraOn ? <Camera className="h-3.5 w-3.5" /> : <CameraOff className="h-3.5 w-3.5" />}
+            {cameraOn ? <Camera className="h-3 w-3" /> : <CameraOff className="h-3 w-3" />}
             <span>{cameraOn ? '開' : '關'}</span>
           </button>
           <button
             type="button"
             onClick={onToggleMic}
-            className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium ${
+            className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium ${
               micOn ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40' : 'bg-slate-800 text-slate-300 border border-slate-700'
             }`}
           >
-            {micOn ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
+            {micOn ? <Mic className="h-3 w-3" /> : <MicOff className="h-3 w-3" />}
             <span aria-label={micOn ? '麥克風開' : '麥克風關'}>{micOn ? '開' : '關'}</span>
           </button>
         </div>
       </div>
 
-      <div className="relative h-72 xl:h-80 w-full overflow-hidden rounded border border-slate-800 bg-black/80">
+      <div className="relative h-36 xl:h-40 w-full overflow-hidden rounded border border-slate-800 bg-black/80">
         <video ref={videoRef} playsInline muted className={`h-full w-full object-cover -scale-x-100 ${cameraOn && errorKind === 'none' && !(virtualBg && segmenterReady) ? 'opacity-100' : 'opacity-0'}`} />
         <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 h-full w-full object-cover -scale-x-100" />
         {/* 掃描框四角標記 */}

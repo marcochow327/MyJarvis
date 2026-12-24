@@ -18,6 +18,7 @@ from ultron.jarvis_desktop.dataset_curator import validate_dataset_jsonl
 from ultron.jarvis_desktop.dev_workspace import read_git_workspace
 from ultron.jarvis_desktop.file_access import list_folder_rules
 from ultron.jarvis_desktop.local_docs import LocalDocumentIndex, register_local_doc_tools
+from ultron.jarvis_desktop.local_media_skill import register_local_media_tools
 from ultron.jarvis_desktop.privacy import is_local_only
 from ultron.skills.loader import get_bundled_skills_dir
 from ultron.skills.manager import SkillManager
@@ -26,8 +27,12 @@ from ultron.tools.calculator import CalculatorTool
 from ultron.tools.file_read import FileReadTool
 from ultron.tools.think import ThinkTool
 
-# Ensure Blender tool is registered
+# Ensure Blender & MapBible tools are registered
 import ultron.jarvis_desktop.blender_skill  # noqa: F401
+import ultron.jarvis_desktop.blender_glb_skill  # noqa: F401
+import ultron.jarvis_desktop.brag_skill  # noqa: F401
+import ultron.jarvis_desktop.mapbible_contract  # noqa: F401
+import ultron.jarvis_desktop.video_cutting_skill  # noqa: F401
 
 _CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
 
@@ -466,6 +471,7 @@ class MyJarvisSkillRuntime:
         self._active_jobs: dict[str, threading.Event] = {}
 
         register_local_doc_tools(self._local_docs)
+        register_local_media_tools(cfg=self._cfg, gpu_lease=gpu_lease)
         _register_desktop_tools(
             cfg=self._cfg,
             telemetry=telemetry,
@@ -499,6 +505,18 @@ class MyJarvisSkillRuntime:
             "local_agent_manage",
             "local_benchmark_summary",
             "local_gpu_status",
+            "glb_inspect",
+            "blender_glb_export",
+            "mapbible_contract_validate",
+            "local_lora_list",
+            "local_image_create",
+            "local_texture_create",
+            "video_probe",
+            "video_trim",
+            "video_concat",
+            "video_extract_frames",
+            "brag_env_check",
+            "brag_launch_plan",
         ):
             if ToolRegistry.contains(key):
                 tools.append(ToolRegistry.create(key))

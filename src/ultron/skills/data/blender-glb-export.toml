@@ -1,0 +1,26 @@
+[skill]
+name = "blender-glb-export"
+description = "Export a game-ready .glb asset from Blender 5.3 with Y-up transforms and automated QA inspection (reversible, offline)."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "reversible"
+timeout_seconds = 120.0
+offline_ready = true
+tags = ["offline", "3d", "blender", "glb"]
+
+[skill.input_schema]
+type = "object"
+
+[skill.input_schema.properties.scene_name]
+type = "string"
+default = "myjarvis_asset"
+
+[skill.input_schema.properties.template]
+type = "string"
+enum = ["product_turntable", "simple_room", "abstract_sculpture"]
+default = "product_turntable"
+
+[[skill.steps]]
+tool_name = "blender_glb_export"
+arguments_template = '{"scene_name": "{scene_name}", "template": "{template}"}'
+output_key = "glb_export"

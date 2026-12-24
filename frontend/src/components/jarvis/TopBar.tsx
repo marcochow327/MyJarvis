@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  Code2,
   Globe,
   Maximize2,
   Minimize2,
@@ -18,6 +19,8 @@ interface TopBarProps {
   privacyMode: PrivacyMode;
   webSearchEnabled: boolean;
   onToggleWebSearch: () => void;
+  ecosystemActive: boolean;
+  onOpenEcosystem: () => void;
   modelsData: ModelsResponse | null;
   activeModelId: string;
   busyModelId: string | null;
@@ -35,6 +38,8 @@ export function TopBar({
   privacyMode,
   webSearchEnabled,
   onToggleWebSearch,
+  ecosystemActive,
+  onOpenEcosystem,
   modelsData,
   activeModelId,
   busyModelId,
@@ -87,6 +92,20 @@ export function TopBar({
         >
           <Globe className="h-3 w-3" />
           {webSearchEnabled ? '聯網搜尋：開' : '聯網搜尋：關'}
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenEcosystem}
+          className={`flex items-center gap-1 rounded border px-2 py-1 text-xs font-medium transition ${
+            ecosystemActive
+              ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-100'
+              : 'border-slate-700 bg-slate-900/80 text-slate-300 hover:border-cyan-500/40 hover:text-cyan-200'
+          }`}
+          title="切換至整合與程式碼工作區"
+        >
+          <Code2 className="h-3.5 w-3.5" />
+          <span>整合與程式碼</span>
         </button>
       </div>
 

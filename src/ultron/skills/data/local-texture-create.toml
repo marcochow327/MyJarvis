@@ -1,0 +1,23 @@
+[skill]
+name = "local-texture-create"
+description = "Generate seamless tileable PBR textures offline using LocModel sd-cli.exe (reversible, GPU-leased)."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "reversible"
+timeout_seconds = 180.0
+offline_ready = true
+tags = ["offline", "media", "texture", "pbr"]
+
+[skill.input_schema]
+type = "object"
+required = ["prompt"]
+
+[skill.input_schema.properties.prompt]
+type = "string"
+minLength = 1
+description = "Material/texture description (e.g. weathered cobblestone)."
+
+[[skill.steps]]
+tool_name = "local_texture_create"
+arguments_template = '{"prompt": "{prompt}"}'
+output_key = "texture"

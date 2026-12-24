@@ -1,0 +1,23 @@
+[skill]
+name = "glb-inspect"
+description = "Inspect a .glb 3D asset for triangle count, materials, UVs, bones, bounding box, and budget compliance (read-only, offline)."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "read_only"
+timeout_seconds = 20.0
+offline_ready = true
+tags = ["offline", "3d", "glb", "qa"]
+
+[skill.input_schema]
+type = "object"
+required = ["path"]
+
+[skill.input_schema.properties.path]
+type = "string"
+minLength = 1
+description = "Path to the .glb file to inspect."
+
+[[skill.steps]]
+tool_name = "glb_inspect"
+arguments_template = '{"path": "{path}"}'
+output_key = "glb_qa"

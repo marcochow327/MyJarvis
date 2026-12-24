@@ -1,0 +1,14 @@
+[skill]
+name = "local-lora-list"
+description = "List installed LocModel image GGUF models, sd-cli.exe, and LoRAs on E:\\AI-Models\\image (read-only, offline)."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "read_only"
+timeout_seconds = 15.0
+offline_ready = true
+tags = ["offline", "media", "lora", "locmodel"]
+
+[[skill.steps]]
+tool_name = "local_lora_list"
+arguments_template = '{}'
+output_key = "media_assets"

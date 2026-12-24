@@ -3,7 +3,6 @@ import {
   Activity,
   BarChart3,
   Check,
-  Code2,
   Copy,
   Cpu,
   Download,
@@ -66,7 +65,6 @@ const WORKSPACES: { id: WorkspaceId; label: string; icon: LucideIcon }[] = [
   { id: 'skills', label: 'Agent / 技能呼叫', icon: Sparkles },
   { id: 'models', label: '本機模型管理', icon: Cpu },
   { id: 'logs', label: '指令與 Pilot 紀錄', icon: History },
-  { id: 'ecosystem', label: '整合與程式碼', icon: Code2 },
 ];
 
 const STATE_LABEL: Record<JarvisVisualState, { text: string; dot: string; pill: string }> = {
@@ -266,7 +264,11 @@ export function JarvisWorkspacePage() {
     if (data.folder_permissions) setFolderRules(data.folder_permissions);
     const p = data.persisted || {};
     if (typeof p.workspace === 'string') {
-      setWorkspace(WORKSPACES.find((ws) => ws.id === p.workspace)?.id ?? 'holo');
+      setWorkspace(
+        p.workspace === 'ecosystem'
+          ? 'ecosystem'
+          : (WORKSPACES.find((ws) => ws.id === p.workspace)?.id ?? 'holo'),
+      );
     }
     if (typeof data.privacy_mode === 'string') setPrivacyMode(data.privacy_mode as 'strict' | 'guarded' | 'standard');
     hydrateFromState(data);
@@ -870,6 +872,8 @@ export function JarvisWorkspacePage() {
         stateMeta={stMeta}
         privacyMode={privacyMode}
         webSearchEnabled={webSearchEnabled}
+        ecosystemActive={workspace === 'ecosystem'}
+        onOpenEcosystem={() => setWorkspace(workspace === 'ecosystem' ? 'holo' : 'ecosystem')}
         onToggleWebSearch={() => {
           const next = !webSearchEnabled;
           setWebSearchEnabled(next);

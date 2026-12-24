@@ -1,0 +1,30 @@
+[skill]
+name = "video-extract-frames"
+description = "Extract bounded PNG keyframes from a local video using FFmpeg (reversible, offline)."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "reversible"
+timeout_seconds = 120.0
+offline_ready = true
+tags = ["offline", "video", "ffmpeg", "frames"]
+
+[skill.input_schema]
+type = "object"
+required = ["input_path"]
+
+[skill.input_schema.properties.input_path]
+type = "string"
+minLength = 1
+
+[skill.input_schema.properties.fps]
+type = "number"
+default = 1.0
+
+[skill.input_schema.properties.max_frames]
+type = "integer"
+default = 12
+
+[[skill.steps]]
+tool_name = "video_extract_frames"
+arguments_template = '{"input_path": "{input_path}", "fps": {fps}, "max_frames": {max_frames}}'
+output_key = "frames"

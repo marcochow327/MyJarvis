@@ -412,7 +412,10 @@ Update this roadmap only when a task is actually implemented and verified. For e
 <<<<<<< HEAD
 - **OFF-06 — Dataset format and quality checks**: Completed (`src/ultron/jarvis_desktop/dataset_curator.py`, `src/ultron/skills/data/local-dataset-validate.toml`, `docs/dataset_format.md`, `tests/jarvis_desktop/test_dataset_curator.py`). Versioned JSONL schema (`1.0`), deterministic validation, train-split review/license gates, duplicate/near-duplicate detection, train/eval/benchmark leakage checks, and secret/PII/unsafe-payload rejection.
 - **MED-01 — Shared GPU / VRAM lease coordinator**: Completed (`src/ultron/jarvis_desktop/gpu_lease.py`, `src/ultron/skills/data/local-gpu-status.toml`, `tests/jarvis_desktop/test_gpu_lease_and_skills.py`). Single-owner GPU/VRAM lease manager that unloads active LLM/TTS workers and checks free VRAM before heavy GPU jobs.
-- **Next (Approval-Gated)**: `OFF-07+` (pilot dataset & local LLM fine-tuning), **Phase 4** (`3DE-01`–`3DE-04` GLB/character pipeline), **Phase 5** (`MAP-01`–`MAP-04` game maps & MapBible), and **Phase 6** (`MED-02`–`MED-05` LocModel image/video/LoRA studio).
+- **3DE-01 — GLB export, inspection, and budget gate**: Completed (`src/ultron/jarvis_desktop/blender_glb_skill.py`, `src/ultron/jarvis_desktop/blender_glb_runner.py`, `src/ultron/skills/data/glb-inspect.toml`, `src/ultron/skills/data/blender-glb-export.toml`). Pure-Python GLB QA inspector + headless Blender 5.3 `.glb` exporter.
+- **MAP-01 — MapBible schema and asset contract**: Completed (`src/ultron/jarvis_desktop/mapbible_contract.py`, `src/ultron/skills/data/mapbible-contract-validate.toml`). Read-only validation of `map_manifest.json` coordinates, markers, and `.glb` budgets.
+- **MED-02 — Local AI image & LoRA studio**: Completed (`src/ultron/jarvis_desktop/local_media_skill.py`, `src/ultron/skills/data/local-lora-list.toml`, `local-image-create.toml`, `local-texture-create.toml`). Wraps LocModel `sd-cli.exe` with `GpuLeaseManager` and `E:\AI-Models\image\` discovery.
+- **Next (Approval-Gated)**: `OFF-07+` (pilot dataset & local LLM fine-tuning), `3DE-02`–`3DE-04`, `MAP-02`–`MAP-04`, and `MED-03`–`MED-05`.
 
 >>>>>>> Stashed changes
 =======

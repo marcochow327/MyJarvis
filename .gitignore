@@ -131,3 +131,7 @@ learning.db
 minion_logs/
 *.oj-debug.json
 oj-debug.*.json
+
+# Brag / Hyperframes launch video outputs
+brag-output/
+brag-output-*/

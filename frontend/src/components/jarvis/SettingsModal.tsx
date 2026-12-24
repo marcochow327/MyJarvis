@@ -250,7 +250,7 @@ export function SettingsModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-      <div className="flex max-h-[88vh] w-full max-w-2xl flex-col rounded-2xl border border-cyan-500/40 bg-slate-950 p-5 shadow-2xl">
+      <div className="flex max-h-[90vh] w-full max-w-5xl flex-col rounded-2xl border border-cyan-500/40 bg-slate-950 p-6 shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">
           <div className="flex items-center gap-2 text-cyan-200">
             <Settings className="h-5 w-5" />
@@ -261,13 +261,13 @@ export function SettingsModal({
           </button>
         </div>
 
-        <div className="mt-3 flex gap-2 border-b border-slate-800 pb-2.5">
+        <div className="mt-3 flex flex-wrap items-center gap-2 border-b border-slate-800 pb-3">
           {tabs.map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              className={`shrink-0 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
                 tab === t.id
                   ? 'border border-cyan-400/50 bg-cyan-500/20 text-cyan-200'
                   : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'

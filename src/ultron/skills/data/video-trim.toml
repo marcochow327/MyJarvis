@@ -1,0 +1,30 @@
+[skill]
+name = "video-trim"
+description = "Trim a local video segment by start time and duration using FFmpeg (reversible, offline)."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "reversible"
+timeout_seconds = 180.0
+offline_ready = true
+tags = ["offline", "video", "ffmpeg", "cut"]
+
+[skill.input_schema]
+type = "object"
+required = ["input_path", "start_sec", "duration_sec"]
+
+[skill.input_schema.properties.input_path]
+type = "string"
+minLength = 1
+
+[skill.input_schema.properties.start_sec]
+type = "number"
+default = 0
+
+[skill.input_schema.properties.duration_sec]
+type = "number"
+default = 5
+
+[[skill.steps]]
+tool_name = "video_trim"
+arguments_template = '{"input_path": "{input_path}", "start_sec": {start_sec}, "duration_sec": {duration_sec}}'
+output_key = "trimmed_video"
