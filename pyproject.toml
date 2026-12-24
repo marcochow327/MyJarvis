@@ -3,9 +3,9 @@ requires = ["hatchling", "hatch-vcs"]
 build-backend = "hatchling.build"
 
 [project]
-name = "OpenJarvis"
+name = "MyJarvis"
 dynamic = ["version"]
-description = "Ultron — personal AI assistant backend with composable intelligence primitives"
+description = "MyJarvis — personal AI assistant with composable intelligence primitives"
 readme = "README.md"
 # Upper bound: numpy 2.2.x (pinned transitively via datasets/pandas) ships no
 # cp314 Windows wheel, so under Python 3.14 uv would compile numpy from source
@@ -328,6 +328,8 @@ select = ["E", "F", "I", "W"]
 "src/ultron/agents/ultron.py" = ["E501"]
 "src/ultron/channels/telegram.py" = ["E501"]
 "src/ultron/engine/openai_compat_engines.py" = ["E501"]
+"src/ultron/jarvis_desktop/**/*.py" = ["E501"]
+"tests/jarvis_desktop/**/*.py" = ["E501"]
 "tests/analytics/test_{opt_in,preferences}.py" = ["E501"]
 
 [dependency-groups]

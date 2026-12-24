@@ -6,11 +6,17 @@ import {
   Code2,
   Copy,
   Cpu,
+  Download,
   History,
+  ImagePlus,
+  Monitor,
+  Plus,
   Radar,
   Send,
   Square,
+  Trash2,
   Volume2,
+  X,
   type LucideIcon,
 } from 'lucide-react';
 import { AgentTelemetryView } from '../components/jarvis/AgentTelemetryView';
@@ -33,24 +39,19 @@ import {
   SelfCheckModal,
 } from '../components/jarvis/Modals';
 import {
-  type CloudProviderItem,
-  type FolderRule,
   SettingsModal,
 } from '../components/jarvis/SettingsModal';
 import { ModelManagerView } from '../components/jarvis/ModelManagerView';
+import { useJarvisStore } from '../components/jarvis/stores/useJarvisStore';
+import { useJarvisPrefsStore } from '../components/jarvis/stores/useJarvisPrefsStore';
 import type {
-  ActionLogItem,
   AgentItem,
   ChatMessage,
   HoloVisual,
   JarvisVisualState,
   LocalModelItem,
-  ModelsResponse,
   PendingAction,
   PlanPreview,
-  PrivacyMode,
-  TelemetryMetrics,
-  TTSStatus,
   WorkspaceId,
 } from '../components/jarvis/types';
 import { Viewport3D } from '../components/jarvis/Viewport3D';
@@ -76,43 +77,77 @@ const STATE_LABEL: Record<JarvisVisualState, { text: string; dot: string; pill: 
 };
 
 export function JarvisWorkspacePage() {
-  const [workspace, setWorkspace] = useState<WorkspaceId>('holo');
-  const [deckSubView, setDeckSubView] = useState<'core' | 'data'>('core');
-  const [performanceMode, setPerformanceMode] = useState(() => localStorage.getItem('jarvis_perf_mode') === 'true');
-  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
-  const [errorFlash, setErrorFlash] = useState(false);
-  const [lastRealError, setLastRealError] = useState('');
-  const [answeringPulse, setAnsweringPulse] = useState(false);
-  const [modelsData, setModelsData] = useState<ModelsResponse | null>(null);
-  const [busyModelId, setBusyModelId] = useState<string | null>(null);
-  const [modelError, setModelError] = useState<string>('');
-  const [metrics, setMetrics] = useState<TelemetryMetrics | null>(null);
-  const [agents, setAgents] = useState<AgentItem[]>([]);
-  const [actionsLog, setActionsLog] = useState<ActionLogItem[]>([]);
-  const [ttsStatus, setTtsStatus] = useState<TTSStatus>({
-    ready: false,
-    mode: 'text_only',
-    engine: 'cosyvoice',
-  });
+  const {
+    workspace, setWorkspace,
+    deckSubView, setDeckSubView,
+    modelsData, setModelsData,
+    busyModelId, setBusyModelId,
+    modelError, setModelError,
+    metrics, setMetrics,
+    agents, setAgents,
+    actionsLog, setActionsLog,
+    ttsStatus, setTtsStatus,
+    webBridgeStatus, setWebBridgeStatus,
+    cloudProviders, setCloudProviders,
+    folderRules, setFolderRules,
+    privacyMode, setPrivacyMode,
+    visualHistory, pushVisual,
+    activeVisual, setActiveVisual,
+    conversations, setConversations,
+    activeConversationId, setActiveConversationId,
+    messages, setMessages,
+    attachedImages, setAttachedImages,
+    sending, setSending,
+    heardText, setHeardText,
+    plannedText, setPlannedText,
+    doneText, setDoneText,
+    subtitle, setSubtitle,
+    lastRealError, setLastRealError,
+    errorFlash, setErrorFlash,
+    answeringPulse, setAnsweringPulse,
+  } = useJarvisStore();
 
-  const [heardText, setHeardText] = useState('等待語音或文字輸入...');
-  const [plannedText, setPlannedText] = useState('待機中');
-  const [doneText, setDoneText] = useState('尚未執行任務');
-  const [subtitle, setSubtitle] = useState('');
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const {
+    performanceMode, setPerformanceMode,
+    selectedMicId, selectedMicLabel, setSelectedMic,
+    ttsAutoPlay, setTtsAutoPlay,
+    ttsMuted, setTtsMuted,
+    ttsMode, setTtsMode,
+    ttsEdgeVoice, setTtsEdgeVoice,
+    ttsGeminiVoice, setTtsGeminiVoice,
+    ttsSapiVoice, setTtsSapiVoice,
+    webSearchEnabled, setWebSearchEnabled,
+    knowledgeRagEnabled, setKnowledgeRagEnabled,
+    continuousMode, setContinuousMode,
+    bargeIn, setBargeIn,
+    vadSensitivity, setVadSensitivity,
+    wakeWordEnabled, setWakeWordEnabled,
+    wakeWordText,
+    kwsStrictMode, setKwsStrictMode,
+    userDisplayName,
+    chromeBridgeDir,
+    hydrateFromState,
+  } = useJarvisPrefsStore();
+
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState<{
     messageId: string;
     status: 'copied' | 'error';
   } | null>(null);
   const [inputText, setInputText] = useState('');
-  const [sending, setSending] = useState(false);
   const chatAbortControllerRef = useRef<AbortController | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+  const answeringTimerRef = useRef<number | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const copyMessage = useCallback(async (message: ChatMessage) => {
     try {
       await navigator.clipboard.writeText(message.text);
       const feedback = { messageId: message.id, status: 'copied' as const };
       setCopyFeedback(feedback);
-      window.setTimeout(() => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
         setCopyFeedback((current) => current === feedback ? null : current);
       }, 1800);
     } catch (error) {
@@ -136,42 +171,86 @@ export function JarvisWorkspacePage() {
   const [checkReport, setCheckReport] = useState<{ ok: boolean; items: { name: string; ok: boolean; detail: string; severity?: string }[] } | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<'audio' | 'cloud' | 'search' | 'folders' | 'privacy' | 'memory' | 'routines'>('audio');
-  const [privacyMode, setPrivacyMode] = useState<PrivacyMode>('guarded');
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'audio' | 'cloud' | 'search' | 'folders' | 'knowledge' | 'privacy' | 'memory' | 'routines'>('audio');
   const [planPreview, setPlanPreview] = useState<PlanPreview | null>(null);
-  const [continuousMode, setContinuousMode] = useState(() => localStorage.getItem('jarvis_continuous') === 'true');
-  const [bargeIn, setBargeIn] = useState(() => localStorage.getItem('jarvis_barge_in') !== 'false');
-  const [vadSensitivity, setVadSensitivity] = useState(() => Number(localStorage.getItem('jarvis_vad_sens') || '0.5'));
-  const [wakeWordEnabled, setWakeWordEnabled] = useState(() => localStorage.getItem('jarvis_wake_word') !== 'false');
-  const [wakeWordText, setWakeWordText] = useState('Jarvis');
-  const [kwsStrictMode, setKwsStrictMode] = useState(false);
   const [fallbackOffer, setFallbackOffer] = useState<{
     prompt: string;
     candidates: { id: string; name: string; source: string }[];
   } | null>(null);
   const sendPromptRef = useRef<(text: string) => Promise<void>>(async () => {});
-  const [selectedMicId, setSelectedMicId] = useState(() => localStorage.getItem('jarvis_mic_id') || '');
-  const [selectedMicLabel, setSelectedMicLabel] = useState(() => localStorage.getItem('jarvis_mic_label') || '系統預設');
-  const [ttsAutoPlay, setTtsAutoPlay] = useState(() => localStorage.getItem('jarvis_tts_autoplay') !== 'false');
-  const [ttsMuted, setTtsMuted] = useState(() => localStorage.getItem('jarvis_tts_muted') === 'true');
-  const [ttsMode, setTtsMode] = useState<'auto' | 'edge_hk' | 'gemini_tts' | 'cosyvoice' | 'sapi_hk'>('sapi_hk');
-  const [ttsEdgeVoice, setTtsEdgeVoice] = useState('zh-HK-WanLungNeural');
-  const [ttsGeminiVoice, setTtsGeminiVoice] = useState('Charon');
-  const [ttsSapiVoice, setTtsSapiVoice] = useState('Danny');
-  const [visualHistory, setVisualHistory] = useState<HoloVisual[]>([]);
-  const [activeVisual, setActiveVisual] = useState<HoloVisual | null>(null);
   const audioCtrlRef = useRef<AudioReactiveController | null>(null);
   const uiReloadingRef = useRef(false);
   if (!audioCtrlRef.current) {
     audioCtrlRef.current = new AudioReactiveController();
   }
-  const [webSearchEnabled, setWebSearchEnabled] = useState(true);
-  const [folderRules, setFolderRules] = useState<FolderRule[]>([]);
-  const [cloudProviders, setCloudProviders] = useState<CloudProviderItem[]>([]);
-  const [webBridgeStatus, setWebBridgeStatus] = useState<{ extension_connected: boolean; providers_online: string[]; tabs?: { provider: string; title: string }[] }>({
-    extension_connected: false,
-    providers_online: [],
-  });
+
+  const refreshConversations = useCallback(async () => {
+    const r = await jarvisFetch('/api/jarvis/conversations');
+    if (!r.ok) return;
+    const d = await r.json();
+    setConversations(d.items || []);
+  }, [setConversations]);
+
+  const loadConversation = useCallback(async (convId: string) => {
+    const r = await jarvisFetch(`/api/jarvis/conversations/${encodeURIComponent(convId)}`);
+    if (!r.ok) return;
+    const d = await r.json();
+    const conv = d.conversation;
+    if (!conv) return;
+    setActiveConversationId(conv.id);
+    setMessages(
+      (conv.messages || []).map((m: Record<string, any>) => ({
+        id: String(m.id),
+        role: m.role === 'user' ? 'user' : 'assistant',
+        text: String(m.text || ''),
+        spoken_text: m.spoken_text ? String(m.spoken_text) : undefined,
+        visual: m.visual || null,
+        model: m.model ? String(m.model) : undefined,
+        elapsed_ms: typeof m.elapsed_ms === 'number' ? m.elapsed_ms : undefined,
+        plan_id: m.plan_id ? String(m.plan_id) : undefined,
+        route_reason: m.route_reason ? String(m.route_reason) : undefined,
+      })),
+    );
+  }, [setActiveConversationId, setMessages]);
+
+  const handleNewConversation = useCallback(async () => {
+    const r = await jarvisFetch('/api/jarvis/conversations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: '新對話' }),
+    });
+    if (!r.ok) return;
+    const d = await r.json();
+    if (d.item?.id) {
+      setActiveConversationId(d.item.id);
+      setMessages([]);
+      await refreshConversations();
+    }
+  }, [refreshConversations, setActiveConversationId, setMessages]);
+
+  const handleExportConversation = useCallback(async () => {
+    if (!activeConversationId) return;
+    const r = await jarvisFetch(`/api/jarvis/conversations/${encodeURIComponent(activeConversationId)}/export`);
+    if (!r.ok) return;
+    const d = await r.json();
+    const blob = new Blob([String(d.markdown || '')], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = String(d.filename || `myjarvis-${activeConversationId}.md`);
+    a.click();
+    URL.revokeObjectURL(url);
+  }, [activeConversationId]);
+
+  const handleDeleteConversation = useCallback(async () => {
+    if (!activeConversationId) return;
+    await jarvisFetch(`/api/jarvis/conversations/${encodeURIComponent(activeConversationId)}`, {
+      method: 'DELETE',
+    });
+    setActiveConversationId(null);
+    setMessages([]);
+    await refreshConversations();
+  }, [activeConversationId, refreshConversations, setActiveConversationId, setMessages]);
 
   const refreshState = useCallback(async () => {
     const r = await jarvisFetch('/api/jarvis/state');
@@ -185,29 +264,23 @@ export function JarvisWorkspacePage() {
     if (data.cloud_providers) setCloudProviders(data.cloud_providers);
     if (data.folder_permissions) setFolderRules(data.folder_permissions);
     const p = data.persisted || {};
-    if (typeof p.selected_mic_id === 'string') setSelectedMicId(p.selected_mic_id);
-    if (typeof p.selected_mic_label === 'string') setSelectedMicLabel(p.selected_mic_label);
-    if (typeof p.tts_auto_play === 'boolean') setTtsAutoPlay(p.tts_auto_play);
-    if (typeof p.tts_muted === 'boolean') setTtsMuted(p.tts_muted);
-    if (typeof p.tts_mode === 'string') {
-      setTtsMode(p.tts_mode as 'auto' | 'edge_hk' | 'gemini_tts' | 'cosyvoice' | 'sapi_hk');
-    }
-    if (typeof p.tts_edge_voice === 'string') setTtsEdgeVoice(p.tts_edge_voice);
-    if (typeof p.tts_gemini_voice === 'string') setTtsGeminiVoice(p.tts_gemini_voice);
-    if (typeof p.tts_sapi_voice === 'string') setTtsSapiVoice(p.tts_sapi_voice);
-    if (typeof p.web_search_enabled === 'boolean') setWebSearchEnabled(p.web_search_enabled);
-    if (typeof p.performance_mode === 'boolean') setPerformanceMode(p.performance_mode);
     if (typeof p.workspace === 'string') {
       setWorkspace(WORKSPACES.find((ws) => ws.id === p.workspace)?.id ?? 'holo');
     }
-    if (typeof data.privacy_mode === 'string') setPrivacyMode(data.privacy_mode as PrivacyMode);
-    if (typeof p.continuous_mode === 'boolean') setContinuousMode(p.continuous_mode);
-    if (typeof p.barge_in === 'boolean') setBargeIn(p.barge_in);
-    if (typeof p.vad_sensitivity === 'number') setVadSensitivity(p.vad_sensitivity);
-    if (typeof data.wake_word?.enabled === 'boolean') setWakeWordEnabled(data.wake_word.enabled);
-    if (typeof data.wake_word?.word === 'string' && data.wake_word.word) setWakeWordText(data.wake_word.word);
-    if (typeof p.kws_strict_mode === 'boolean') setKwsStrictMode(p.kws_strict_mode);
-  }, []);
+    if (typeof data.privacy_mode === 'string') setPrivacyMode(data.privacy_mode as 'strict' | 'guarded' | 'standard');
+    hydrateFromState(data);
+  }, [
+    hydrateFromState,
+    setActionsLog,
+    setCloudProviders,
+    setFolderRules,
+    setModelError,
+    setModelsData,
+    setPrivacyMode,
+    setTtsStatus,
+    setWebBridgeStatus,
+    setWorkspace,
+  ]);
 
   useEffect(() => {
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -222,9 +295,15 @@ export function JarvisWorkspacePage() {
   useEffect(() => {
     return () => {
       chatAbortControllerRef.current?.abort();
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      if (answeringTimerRef.current !== null) window.clearTimeout(answeringTimerRef.current);
       audioCtrlRef.current?.dispose();
     };
   }, []);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: sending ? 'auto' : 'smooth', block: 'end' });
+  }, [messages, sending]);
 
   const triggerError = useCallback((msg: string) => {
     setLastRealError(msg);
@@ -234,7 +313,8 @@ export function JarvisWorkspacePage() {
 
   useEffect(() => {
     void refreshState();
-  }, [refreshState]);
+    void refreshConversations();
+  }, [refreshConversations, refreshState]);
 
   const {
     recording,
@@ -336,10 +416,7 @@ export function JarvisWorkspacePage() {
         ? { ...vis, id: `${Date.now()}-rv`, timestamp: new Date().toLocaleTimeString(), source_model: String(d.model || '') }
         : null;
       if (enrichedVisual) {
-        setVisualHistory((prev) => [enrichedVisual, ...prev].slice(0, 8));
-        setActiveVisual(enrichedVisual);
-        setDeckSubView('data');
-        setWorkspace('holo');
+        pushVisual(enrichedVisual);
       }
       setMessages((prev) => [
         ...prev,
@@ -451,6 +528,8 @@ export function JarvisWorkspacePage() {
     if (!q || chatAbortControllerRef.current) return;
     const abortController = new AbortController();
     chatAbortControllerRef.current = abortController;
+    const imagesToSend = [...attachedImages];
+    setAttachedImages([]);
     setSending(true);
     setFallbackOffer(null);
     setHeardText(q);
@@ -459,7 +538,7 @@ export function JarvisWorkspacePage() {
     const streamMsgId = `${Date.now()}-a`;
     setMessages((prev) => [
       ...prev,
-      { id: `${Date.now()}-u`, role: 'user', text: q },
+      { id: `${Date.now()}-u`, role: 'user', text: q, images: imagesToSend.length ? imagesToSend : undefined },
       { id: streamMsgId, role: 'assistant', text: '' },
     ]);
 
@@ -468,7 +547,13 @@ export function JarvisWorkspacePage() {
       const r = await jarvisFetch('/api/jarvis/chat/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: q, history, speak: true }),
+        body: JSON.stringify({
+          text: q,
+          history,
+          speak: true,
+          conversation_id: activeConversationId,
+          images: imagesToSend,
+        }),
         signal: abortController.signal,
       });
       if (!r.ok || !r.body) {
@@ -490,12 +575,21 @@ export function JarvisWorkspacePage() {
         buf = parts.pop() || '';
         for (const rawLine of parts) {
           const ln = rawLine.trimEnd();
+          if (!ln) {
+            currentEv = 'message';
+            continue;
+          }
           if (ln.startsWith('event:')) {
             currentEv = ln.slice(6).trim();
           } else if (ln.startsWith('data:')) {
             const dataStr = ln.slice(5).trim();
             if (!dataStr) continue;
-            const payload = JSON.parse(dataStr);
+            let payload: Record<string, any>;
+            try {
+              payload = JSON.parse(dataStr);
+            } catch {
+              continue;
+            }
             if (currentEv === 'delta' && payload.delta) {
               setMessages((prev) =>
                 prev.map((m) => (m.id === streamMsgId ? { ...m, text: m.text + String(payload.delta) } : m)),
@@ -549,10 +643,11 @@ export function JarvisWorkspacePage() {
                   }
                 : null;
               if (enrichedVisual) {
-                setVisualHistory((prev) => [enrichedVisual, ...prev].slice(0, 8));
-                setActiveVisual(enrichedVisual);
-                setDeckSubView('data');
-                setWorkspace('holo');
+                pushVisual(enrichedVisual);
+              }
+              if (typeof payload.conversation_id === 'string' && payload.conversation_id) {
+                setActiveConversationId(payload.conversation_id);
+                void refreshConversations();
               }
               setMessages((prev) =>
                 prev.map((m) =>
@@ -571,7 +666,11 @@ export function JarvisWorkspacePage() {
               );
               setDoneText(`已回覆（${payload.elapsed_ms ?? 0} ms）`);
               setAnsweringPulse(true);
-              window.setTimeout(() => setAnsweringPulse(false), 2200);
+              if (answeringTimerRef.current !== null) window.clearTimeout(answeringTimerRef.current);
+              answeringTimerRef.current = window.setTimeout(() => {
+                answeringTimerRef.current = null;
+                setAnsweringPulse(false);
+              }, 2200);
               const toSpeak = payload.spoken_text || reply;
               if (!gotSentenceTts && toSpeak && !ttsMuted && ttsAutoPlay) {
                 void playCantoneseTTS(toSpeak);
@@ -605,7 +704,29 @@ export function JarvisWorkspacePage() {
         setSending(false);
       }
     }
-  }, [enqueueSentence, handleSelectModel, messages, modelsData?.models, playCantoneseTTS, triggerError, ttsAutoPlay, ttsMuted]);
+  }, [
+    activeConversationId,
+    attachedImages,
+    enqueueSentence,
+    handleSelectModel,
+    messages,
+    modelsData?.models,
+    playCantoneseTTS,
+    pushVisual,
+    refreshConversations,
+    setActiveConversationId,
+    setAttachedImages,
+    setDoneText,
+    setHeardText,
+    setMessages,
+    setPlannedText,
+    setSending,
+    setSubtitle,
+    setTtsStatus,
+    triggerError,
+    ttsAutoPlay,
+    ttsMuted,
+  ]);
 
   const stopPrompt = useCallback(() => {
     const controller = chatAbortControllerRef.current;
@@ -618,7 +739,7 @@ export function JarvisWorkspacePage() {
     if (!pendingAction) return;
     const id = pendingAction.action_id;
     setPendingAction(null);
-    setPlannedText(approved ? '執行 OpenUltron Pilot 中...' : '已取消操作');
+    setPlannedText(approved ? '執行 MyJarvis Pilot 中...' : '已取消操作');
     const r = await jarvisFetch(`/api/jarvis/actions/${id}/confirm`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -672,11 +793,10 @@ export function JarvisWorkspacePage() {
   }, []);
 
   const handleGestureWaveWorkspace = useCallback(() => {
-    setWorkspace((prev) => {
-      const idx = WORKSPACES.findIndex((w) => w.id === prev);
-      return WORKSPACES[(idx + 1) % WORKSPACES.length].id;
-    });
-  }, []);
+    const prev = useJarvisStore.getState().workspace;
+    const idx = WORKSPACES.findIndex((w) => w.id === prev);
+    setWorkspace(WORKSPACES[(idx + 1) % WORKSPACES.length].id);
+  }, [setWorkspace]);
 
   const handleCycleAgentStatus = useCallback(async (ag: AgentItem) => {
     const order: AgentItem['status'][] = ['idle', 'working', 'waiting', 'done'];
@@ -708,7 +828,7 @@ export function JarvisWorkspacePage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ tts_muted: nextMuted, tts_auto_play: !nextMuted }),
     });
-  }, [ttsMuted]);
+  }, [ttsMuted, stopAllTts]);
 
   const toggleFullscreen = useCallback(() => {
     if (!document.fullscreenElement) {
@@ -720,14 +840,6 @@ export function JarvisWorkspacePage() {
 
   const activeModelId = useMemo(() => modelsData?.active_model?.id ?? '', [modelsData]);
   const effectivePerfMode = performanceMode || prefersReducedMotion || shouldAutoEnablePerformanceMode(metrics);
-
-  const [nowTime, setNowTime] = useState(() => new Date());
-  useEffect(() => {
-    const id = window.setInterval(() => setNowTime(new Date()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
-  const clockTime = nowTime.toLocaleTimeString('zh-HK', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  const clockDate = `${nowTime.getFullYear()}-${String(nowTime.getMonth() + 1).padStart(2, '0')}-${String(nowTime.getDate()).padStart(2, '0')} 週${['日', '一', '二', '三', '四', '五', '六'][nowTime.getDay()]}`;
 
   const visualState: JarvisVisualState = errorFlash
     ? 'error'
@@ -831,7 +943,7 @@ export function JarvisWorkspacePage() {
                 }
                 className="rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
               >
-                開啟 Gemini 桌面程式
+                開啟 {(modelsData.active_model?.id.replace('web-bridge:', '') || 'gemini').toUpperCase()} 視窗
               </button>
               <button
                 type="button"
@@ -1009,10 +1121,60 @@ export function JarvisWorkspacePage() {
             </div>
           )}
 
+          <div className="flex items-center gap-1.5 rounded border border-slate-800/90 bg-slate-950/75 px-2 py-1 text-[11px]">
+            <select
+              aria-label="切換對話"
+              value={activeConversationId ?? ''}
+              onChange={(e) => {
+                const cid = e.target.value;
+                if (cid) {
+                  void loadConversation(cid);
+                } else {
+                  setActiveConversationId(null);
+                  setMessages([]);
+                }
+              }}
+              className="min-w-0 flex-1 bg-transparent text-slate-200 outline-none"
+            >
+              <option value="" className="bg-slate-950">目前對話（未命名）</option>
+              {conversations.map((c) => (
+                <option key={c.id} value={c.id} className="bg-slate-950">
+                  {c.title} ({c.message_count})
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => void handleNewConversation()}
+              title="新增對話"
+              className="rounded border border-cyan-500/40 bg-cyan-500/15 p-1 text-cyan-200 hover:bg-cyan-500/25"
+            >
+              <Plus className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              disabled={!activeConversationId}
+              onClick={() => void handleExportConversation()}
+              title="匯出 Markdown"
+              className="rounded border border-slate-700 bg-slate-800 p-1 text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+            >
+              <Download className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              disabled={!activeConversationId}
+              onClick={() => void handleDeleteConversation()}
+              title="刪除對話"
+              className="rounded border border-rose-500/40 bg-rose-500/15 p-1 text-rose-200 hover:bg-rose-500/25 disabled:opacity-40"
+            >
+              <Trash2 className="h-3 w-3" />
+            </button>
+          </div>
+
           <div className="min-h-0 flex-1 space-y-2 overflow-y-auto rounded border border-slate-800/80 bg-slate-950/55 p-2.5">
             {messages.length === 0 && (
               <div className="mt-8 text-center text-xs text-slate-500">
-                你好 Marco！請喺下方講廣東話或者輸入問題。
+                {userDisplayName && userDisplayName !== '用家' ? `你好 ${userDisplayName}！` : '你好！'}請喺下方講廣東話或者輸入問題。
               </div>
             )}
             {messages.map((m) => (
@@ -1056,6 +1218,7 @@ export function JarvisWorkspacePage() {
                           type="button"
                           onClick={() => {
                             setActiveVisual(m.visual!);
+                            setDeckSubView('data');
                             setWorkspace('holo');
                           }}
                           className="flex items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/10 px-1.5 py-0.5 text-[10px] text-cyan-300 hover:bg-cyan-500/20"
@@ -1104,6 +1267,7 @@ export function JarvisWorkspacePage() {
                 </div>
               </div>
             ))}
+            <div ref={messagesEndRef} />
           </div>
 
           {fallbackOffer && fallbackOffer.candidates.length > 0 && (
@@ -1145,6 +1309,24 @@ export function JarvisWorkspacePage() {
             </div>
           )}
 
+          {attachedImages.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 rounded border border-slate-800 bg-slate-950/75 p-1.5">
+              {attachedImages.map((src, idx) => (
+                <div key={idx} className="relative h-12 w-12 overflow-hidden rounded border border-cyan-500/40">
+                  <img src={src} alt={`附件 ${idx + 1}`} className="h-full w-full object-cover" />
+                  <button
+                    type="button"
+                    onClick={() => setAttachedImages((prev) => prev.filter((_, i) => i !== idx))}
+                    className="absolute right-0.5 top-0.5 rounded-full bg-black/75 p-0.5 text-white hover:bg-rose-600"
+                    title="移除圖片"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -1152,8 +1334,57 @@ export function JarvisWorkspacePage() {
               setInputText('');
               void sendPrompt(txt);
             }}
-            className="flex items-center gap-2"
+            className="flex items-center gap-1.5"
           >
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                const files = Array.from(e.target.files || []).slice(0, 4);
+                e.target.value = '';
+                files.forEach((file) => {
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    if (typeof reader.result === 'string') {
+                      setAttachedImages((prev) => [...prev, reader.result as string].slice(0, 4));
+                    }
+                  };
+                  reader.readAsDataURL(file);
+                });
+              }}
+            />
+            <button
+              type="button"
+              disabled={sending}
+              onClick={() => imageInputRef.current?.click()}
+              title="附加圖片（多模態視覺）"
+              className="rounded-lg border border-slate-700 bg-slate-900 p-2 text-slate-300 hover:border-cyan-500/40 hover:text-cyan-200 disabled:opacity-40"
+            >
+              <ImagePlus className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              disabled={sending}
+              onClick={async () => {
+                const r = await jarvisFetch('/api/jarvis/vision/capture-screen', { method: 'POST' });
+                if (r.ok) {
+                  const d = await r.json();
+                  if (typeof d.image === 'string') {
+                    setAttachedImages((prev) => [...prev, d.image].slice(0, 4));
+                  }
+                } else {
+                  const d = await r.json().catch(() => ({}));
+                  triggerError(d.detail || '螢幕截圖失敗');
+                }
+              }}
+              title="擷取螢幕畫面"
+              className="rounded-lg border border-slate-700 bg-slate-900 p-2 text-slate-300 hover:border-cyan-500/40 hover:text-cyan-200 disabled:opacity-40"
+            >
+              <Monitor className="h-4 w-4" />
+            </button>
             <input
               type="text"
               value={inputText}
@@ -1212,8 +1443,7 @@ export function JarvisWorkspacePage() {
         onClose={() => setSettingsOpen(false)}
         selectedMicId={selectedMicId}
         onSelectMic={(id, label) => {
-          setSelectedMicId(id);
-          setSelectedMicLabel(label);
+          setSelectedMic(id, label);
           localStorage.setItem('jarvis_mic_id', id);
           localStorage.setItem('jarvis_mic_label', label);
           void jarvisFetch('/api/jarvis/preferences', {
@@ -1281,7 +1511,14 @@ export function JarvisWorkspacePage() {
             body: JSON.stringify({ tts_sapi_voice: voice }),
           }).then(() => refreshState());
         }}
-        onTestCantoneseTTS={() => void playCantoneseTTS('你好 Marco，廣東話語音回饋已經正常運作。', true)}
+        onTestCantoneseTTS={() =>
+          void playCantoneseTTS(
+            userDisplayName && userDisplayName !== '用家'
+              ? `你好 ${userDisplayName}，廣東話語音回饋已經正常運作。`
+              : '你好，廣東話語音回饋已經正常運作。',
+            true,
+          )
+        }
         webSearchEnabled={webSearchEnabled}
         onToggleWebSearch={() => {
           const next = !webSearchEnabled;
@@ -1374,6 +1611,17 @@ export function JarvisWorkspacePage() {
             body: JSON.stringify({ kws_strict_mode: next }),
           });
         }}
+        knowledgeRagEnabled={knowledgeRagEnabled}
+        onToggleKnowledgeRag={() => {
+          const next = !knowledgeRagEnabled;
+          setKnowledgeRagEnabled(next);
+          void jarvisFetch('/api/jarvis/preferences', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ knowledge_rag_enabled: next }),
+          });
+        }}
+        chromeBridgeDir={chromeBridgeDir}
       />
 
       <PlanPreviewModal

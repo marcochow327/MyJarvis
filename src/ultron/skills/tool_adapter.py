@@ -41,6 +41,14 @@ class SkillTool(BaseTool):
         self._executor = executor
         self._skill_manager = skill_manager
         self.tool_id = f"skill_{manifest.name}"
+        self.supports_cancellation = True
+        self.is_local = bool(
+            manifest.offline_ready
+            and not any(
+                str(c).startswith(("network:", "cloud:"))
+                for c in manifest.required_capabilities
+            )
+        )
         self._parameters = self._build_parameters()
 
     # ------------------------------------------------------------------
@@ -58,6 +66,8 @@ class SkillTool(BaseTool):
         For instruction-only skills (no steps), expose a single optional
         ``task`` parameter.
         """
+        if self._manifest.input_schema:
+            return dict(self._manifest.input_schema)
         if not self._manifest.steps:
             # Instruction-only / markdown-only skill
             return {
@@ -130,7 +140,12 @@ class SkillTool(BaseTool):
             description=self._manifest.description or f"Skill: {self._manifest.name}",
             parameters=self._parameters,
             category="skill",
+            requires_confirmation=(self._manifest.safety_level == "approval_gated"),
+            timeout_seconds=self._manifest.timeout_seconds,
             required_capabilities=self._manifest.required_capabilities,
+            safety_level=self._manifest.safety_level,
+            output_schema=self._manifest.output_schema,
+            strict_schema=bool(self._manifest.input_schema),
         )
 
     def execute(self, **params: Any) -> ToolResult:
@@ -141,28 +156,38 @@ class SkillTool(BaseTool):
         append it to the content.  Returns a combined :class:`ToolResult`.
         """
         tool_name = self.spec.name
+        cancel_event = params.pop("_cancel_event", None)
         content_parts: List[str] = []
 
         if self._manifest.steps:
             # Build initial context from all supplied params
             initial_ctx: Dict[str, Any] = {k: v for k, v in params.items()}
 
-            result = self._executor.run(self._manifest, initial_context=initial_ctx)
+            result = self._executor.run(
+                self._manifest,
+                initial_context=initial_ctx,
+                cancel_event=cancel_event,
+            )
 
             if not result.success:
                 # Propagate failure immediately
                 error_content = (
-                    result.step_results[-1].content
-                    if result.step_results
-                    else "Pipeline failed with no step results."
+                    result.error_message
+                    or (
+                        result.step_results[-1].content
+                        if result.step_results
+                        else "Pipeline failed with no step results."
+                    )
                 )
+                meta = self._build_result_metadata(steps_run=len(result.step_results))
+                meta["error_code"] = result.error_code or "step_failed"
+                meta["safety_level"] = self._manifest.safety_level
+                meta["elapsed_ms"] = result.elapsed_ms
                 return ToolResult(
                     tool_name=tool_name,
                     content=error_content,
                     success=False,
-                    metadata=self._build_result_metadata(
-                        steps_run=len(result.step_results)
-                    ),
+                    metadata=meta,
                 )
 
             # Use the last step's output as the primary content
@@ -185,11 +210,16 @@ class SkillTool(BaseTool):
 
         combined = "\n\n".join(filter(None, content_parts))
 
+        meta = self._build_result_metadata(steps_run=len(self._manifest.steps))
+        if self._manifest.steps:
+            meta["structured"] = result.structured_output
+            meta["elapsed_ms"] = result.elapsed_ms
+        meta["safety_level"] = self._manifest.safety_level
         return ToolResult(
             tool_name=tool_name,
             content=combined,
             success=True,
-            metadata=self._build_result_metadata(steps_run=len(self._manifest.steps)),
+            metadata=meta,
         )
 
 

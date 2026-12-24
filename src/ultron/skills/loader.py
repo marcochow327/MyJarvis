@@ -19,6 +19,14 @@ import logging
 LOGGER = logging.getLogger(__name__)
 
 
+_VALID_SAFETY_LEVELS = frozenset({"read_only", "reversible", "approval_gated"})
+
+
+def get_bundled_skills_dir() -> Path:
+    """Return the bundled skills TOML directory."""
+    return Path(__file__).resolve().parent / "data"
+
+
 def _read_source_metadata(path: Path) -> dict:
     """Read .source TOML file if present, returning the parsed dict.
 
@@ -90,6 +98,9 @@ def load_skill(
             )
         )
 
+    raw_safety = str(skill_data.get("safety_level", "read_only")).strip().lower()
+    safety_level = raw_safety if raw_safety in _VALID_SAFETY_LEVELS else "read_only"
+
     manifest = SkillManifest(
         name=skill_data.get("name", path.stem),
         version=skill_data.get("version", "0.1.0"),
@@ -103,6 +114,11 @@ def load_skill(
         depends=skill_data.get("depends", []),
         user_invocable=skill_data.get("user_invocable", True),
         disable_model_invocation=skill_data.get("disable_model_invocation", False),
+        safety_level=safety_level,
+        timeout_seconds=float(skill_data.get("timeout_seconds", 60.0)),
+        offline_ready=bool(skill_data.get("offline_ready", True)),
+        input_schema=dict(skill_data.get("input_schema", {}) or {}),
+        output_schema=dict(skill_data.get("output_schema", {}) or {}),
     )
 
     # Verify signature if requested

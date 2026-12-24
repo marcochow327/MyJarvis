@@ -56,7 +56,9 @@ def _port_open(host: str, port: int) -> bool:
 
 
 def _start_branding_thread(profile_dir: str) -> None:
-    exe_path = str(PROJECT_ROOT / "JarvisDesktop.exe")
+    exe_path = str(PROJECT_ROOT / "MyJarvis.exe")
+    if not Path(exe_path).exists():
+        exe_path = str(PROJECT_ROOT / "JarvisDesktop.exe")
     ico_path = str(PROJECT_ROOT / "frontend" / "src-tauri" / "icons" / "icon.ico")
 
     def _run() -> None:
@@ -178,7 +180,9 @@ def main() -> int:
     install_console_close_handler(_cleanup_on_exit)
     start_parent_death_watcher(_cleanup_on_exit)
 
-    tray_exe = PROJECT_ROOT / "scripts" / "launcher" / "JarvisTray.exe"
+    tray_exe = PROJECT_ROOT / "scripts" / "launcher" / "MyJarvisTray.exe"
+    if not tray_exe.exists():
+        tray_exe = PROJECT_ROOT / "scripts" / "launcher" / "JarvisTray.exe"
     if tray_exe.is_file() and not args.no_browser:
         try:
             subprocess.Popen([str(tray_exe)], cwd=str(PROJECT_ROOT))

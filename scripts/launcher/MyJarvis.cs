@@ -6,13 +6,13 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("Jarvis Desktop")]
-[assembly: AssemblyProduct("Jarvis Desktop")]
-[assembly: AssemblyDescription("Jarvis 全息指揮艙桌面程式")]
+[assembly: AssemblyTitle("MyJarvis")]
+[assembly: AssemblyProduct("MyJarvis")]
+[assembly: AssemblyDescription("MyJarvis 全息指揮艙桌面程式")]
 [assembly: AssemblyVersion("1.0.0.0")]
 [assembly: AssemblyFileVersion("1.0.0.0")]
 
-internal static class JarvisDesktopLauncher
+internal static class MyJarvisLauncher
 {
     [DllImport("shell32.dll", SetLastError = true)]
     private static extern int SetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] string AppID);
@@ -30,8 +30,8 @@ internal static class JarvisDesktopLauncher
         if (!File.Exists(pyExe))
         {
             MessageBox.Show(
-                "找不到 .venv\\Scripts\\pythonw.exe，請確認 OpenJarvis 虛擬環境完整。\n路徑：" + baseDir,
-                "Jarvis Desktop",
+                "找不到 .venv\\Scripts\\pythonw.exe，請確認 MyJarvis 虛擬環境完整。\n路徑：" + baseDir,
+                "MyJarvis",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error
             );
@@ -75,8 +75,8 @@ internal static class JarvisDesktopLauncher
         catch (Exception ex)
         {
             MessageBox.Show(
-                "啟動 Jarvis Desktop 失敗：\n" + ex.Message,
-                "Jarvis Desktop",
+                "啟動 MyJarvis 失敗：\n" + ex.Message,
+                "MyJarvis",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error
             );

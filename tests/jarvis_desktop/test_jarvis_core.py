@@ -181,8 +181,11 @@ class JarvisCoreTests(unittest.TestCase):
 
     def test_wake_word_and_audio_gate(self) -> None:
         self.assertTrue(match_wake_word("JARVIS")["matched"])
-        self.assertTrue(match_wake_word("開MIC")["matched"])
-        self.assertEqual(match_wake_word("開 MIC 今日天氣")["command"], "今日天氣")
+        self.assertTrue(match_wake_word("啟動")["matched"])
+        self.assertEqual(match_wake_word("我想問 今日天氣")["command"], "今日天氣")
+        self.assertTrue(match_wake_word("開咪")["matched"])
+        self.assertEqual(match_wake_word("開麥 今晚要開燈")["command"], "今晚要開燈")
+        self.assertFalse(match_wake_word("開MIC")["matched"])
         self.assertFalse(match_wake_word("Java 程式點寫")["matched"])
         ok, _ = check_audio_gate([0.0] * 16000, 16000)
         self.assertFalse(ok)
@@ -193,6 +196,241 @@ class JarvisCoreTests(unittest.TestCase):
         self.assertGreaterEqual(s["stats"]["count"], 1)
         with self.assertRaises(ValueError):
             save_routine({"name": "bad", "cron": "bad cron", "prompt": "hi"})
+
+    def test_websocket_origin_validation(self) -> None:
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from starlette.websockets import WebSocketDisconnect
+        from ultron.jarvis_desktop.router import router
+
+        app = FastAPI()
+        app.include_router(router)
+        client = TestClient(app)
+
+        with self.assertRaises(WebSocketDisconnect):
+            with client.websocket_connect(
+                "/api/jarvis/web-bridge/ws",
+                headers={"origin": "https://evil.example"},
+            ):
+                pass
+
+        with client.websocket_connect(
+            "/api/jarvis/web-bridge/ws",
+            headers={"origin": "chrome-extension://" + "a" * 32},
+        ) as ws:
+            ws.send_json({"type": "heartbeat", "tabs": []})
+            ack = ws.receive_json()
+            self.assertTrue(ack["ok"])
+
+    def test_privacy_guard_on_prepare_chat_context(self) -> None:
+        from ultron.jarvis_desktop import router as jarvis_router
+
+        models_info = {"models": [], "active_model": {"id": "loc:1", "source": "locmodel"}}
+
+        with patch.object(jarvis_router, "load_state", return_value={"web_search_enabled": True}), \
+             patch.object(jarvis_router, "get_privacy_mode", return_value="strict"), \
+             patch.object(jarvis_router, "search_web_detailed") as mock_search:
+            content, *_ = asyncio.run(jarvis_router._prepare_chat_context("今日香港新聞", models_info))
+            self.assertEqual(content, "今日香港新聞")
+            mock_search.assert_not_called()
+
+        with patch.object(jarvis_router, "load_state", return_value={"web_search_enabled": True}), \
+             patch.object(jarvis_router, "get_privacy_mode", return_value="guarded"), \
+             patch.object(jarvis_router, "search_web_detailed", return_value=[]) as mock_search:
+            asyncio.run(jarvis_router._prepare_chat_context("查下 sk-abcdefghijklmnopqrstuv 嘅新聞", models_info))
+            mock_search.assert_called_once()
+            called_query = mock_search.call_args.args[0]
+            self.assertNotIn("sk-abcdefghijklmnopqrstuv", called_query)
+
+    def test_outcomes_rejects_path_traversal_and_memory_dedup_like_escape(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            om = outcomes.OutcomeManager(Path(td) / "journal")
+            with self.assertRaises(ValueError):
+                om.get_plan("../evil")
+
+            ms = MemoryStore(Path(td) / "mem.db")
+            try:
+                first = ms.add("100% 本地運行")
+                second = ms.add("100% 本地運行")
+                self.assertEqual(first["id"], second["id"])
+                self.assertEqual(ms.count(), 1)
+                ms.add("200abc 測試")
+                self.assertEqual(ms.forget_matching("100%"), 1)
+                self.assertEqual(ms.count(), 1)
+            finally:
+                ms.close()
+
+    def test_prune_cloud_log_atomic(self) -> None:
+        from ultron.jarvis_desktop import privacy
+
+        with tempfile.TemporaryDirectory() as td:
+            log_path = Path(td) / "cloud_calls.jsonl"
+            log_path.write_text(
+                '{"ts": "2020-01-01 00:00:00", "provider": "old"}\n'
+                '{"ts": "2026-12-01 00:00:00", "provider": "new"}\n',
+                encoding="utf-8",
+            )
+            with patch.object(privacy, "CLOUD_LOG_PATH", log_path):
+                pruned = privacy.prune_cloud_log("2025-01-01 00:00:00")
+                self.assertEqual(pruned, 1)
+                remaining = privacy.read_cloud_log(10)
+                self.assertEqual(len(remaining), 1)
+                self.assertEqual(remaining[0]["provider"], "new")
+
+    def test_conversation_store_lifecycle_and_export(self) -> None:
+        from ultron.jarvis_desktop.conversation_store import ConversationStore
+
+        with tempfile.TemporaryDirectory() as td:
+            cs = ConversationStore(Path(td) / "conv.db")
+            try:
+                created = cs.create_conversation()
+                cid = created["id"]
+                cs.append_message(cid, role="user", text="今日香港天氣點樣")
+                cs.append_message(cid, role="assistant", text="今日天晴。", model="gemini")
+                conv = cs.get_conversation(cid)
+                self.assertIsNotNone(conv)
+                self.assertEqual(conv["title"], "今日香港天氣點樣")
+                self.assertEqual(len(conv["messages"]), 2)
+                cs.rename_conversation(cid, "天氣查詢")
+                listed = cs.list_conversations()
+                self.assertEqual(listed[0]["title"], "天氣查詢")
+                md = cs.export_markdown(cid)
+                self.assertIn("# 天氣查詢", md or "")
+                self.assertTrue(cs.delete_conversation(cid))
+                self.assertIsNone(cs.get_conversation(cid))
+            finally:
+                cs.close()
+
+    def test_knowledge_store_permissions_index_and_cjk_search(self) -> None:
+        from ultron.jarvis_desktop import knowledge_store
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            docs = root / "notes"
+            docs.mkdir()
+            (docs / "guide.md").write_text("# 廣東話指南\nMyJarvis 支援完全離線知識庫檢索。", encoding="utf-8")
+            (docs / "app.py").write_text("def hello():\n    return 'openjarvis_fts5'\n", encoding="utf-8")
+
+            ks = knowledge_store.KnowledgeStore(root / "kb.db")
+            try:
+                with patch.object(knowledge_store, "check_access", return_value=(False, "denied")):
+                    with self.assertRaises(PermissionError):
+                        ks.index_folder(str(docs))
+
+                with patch.object(knowledge_store, "check_access", return_value=(True, "ok")):
+                    res = ks.index_folder(str(docs))
+                    self.assertEqual(res["added"], 2)
+                    hits_cjk = ks.search("離線知識庫")
+                    self.assertGreaterEqual(len(hits_cjk), 1)
+                    hits_en = ks.search("openjarvis_fts5")
+                    self.assertGreaterEqual(len(hits_en), 1)
+                    block = ks.prompt_block("離線知識庫")
+                    self.assertIn("guide.md", block)
+                    self.assertEqual(ks.remove_source(str(docs)), 1)
+            finally:
+                ks.close()
+
+    def test_streaming_hk_converter_preserves_code_blocks(self) -> None:
+        import opencc
+        from ultron.jarvis_desktop.model_manager import StreamingHKConverter
+
+        conv = StreamingHKConverter(opencc.OpenCC("s2hk"), strip_name="Alice")
+        chunks = [
+            "你好 Alice，",
+            "这是一个测试。\n",
+            "``",
+            "`python\nprint('软件开发')\n``",
+            "`\n谢谢！",
+        ]
+        out = "".join(conv.feed(c) for c in chunks) + conv.flush()
+        self.assertFalse(out.startswith("你好 Alice"))
+        self.assertIn("這是一個測試", out)
+        self.assertIn("print('软件开发')", out)
+        self.assertIn("謝謝", out)
+
+    def test_gemini_true_sse_streaming_and_multimodal_redaction(self) -> None:
+        from ultron.jarvis_desktop import cloud_models, privacy
+
+        msgs = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "幫我睇下呢張圖，key=sk-abcdefghijklmnopqrstuv"},
+                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+                ],
+            }
+        ]
+        redacted, cnt = privacy.redact_messages(msgs)
+        self.assertGreaterEqual(cnt, 1)
+        self.assertNotIn("sk-abcdefghijklmnopqrstuv", redacted[0]["content"][0]["text"])
+        self.assertEqual(redacted[0]["content"][1]["image_url"]["url"], "data:image/png;base64,AAAA")
+
+        sse_lines = [
+            'data: {"event_type":"step.start","step":{"type":"thought"}}',
+            'data: {"event_type":"step.delta","delta":{"type":"text","text":"今日"}}',
+            'data: {"event_type":"step.delta","delta":{"type":"text","text":"天晴。"}}',
+            'data: {"event_type":"interaction.completed"}',
+        ]
+
+        class _FakeResp:
+            status_code = 200
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def aiter_lines(self):
+                for ln in sse_lines:
+                    yield ln
+
+        class _FakeClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            def stream(self, *args, **kwargs):
+                return _FakeResp()
+
+        async def _collect() -> str:
+            with patch.object(cloud_models.httpx, "AsyncClient", _FakeClient):
+                parts = [c async for c in cloud_models._stream_gemini_interactions("k", "gemini-3.5-flash-lite", msgs)]
+                return "".join(parts)
+
+        self.assertEqual(asyncio.run(_collect()), "今日天晴。")
+
+    def test_modular_router_mounts_and_mmproj_vision_flag(self) -> None:
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from ultron.jarvis_desktop.model_manager import ModelManager
+        from ultron.jarvis_desktop.router import router
+
+        with tempfile.TemporaryDirectory() as td:
+            mdir = Path(td)
+            gguf = mdir / "qwen-vl.gguf"
+            mmproj = mdir / "mmproj-qwen-vl.gguf"
+            gguf.write_bytes(b"0" * (51 * 1024 * 1024))
+            mmproj.write_bytes(b"0" * 1024)
+            mm = ModelManager({"locmodel": {"models_dir": str(mdir)}})
+            items = mm._scan_locmodel_ggufs(mdir)
+            self.assertEqual(len(items), 1)
+            self.assertTrue(items[0]["supports_vision"])
+
+        app = FastAPI()
+        app.include_router(router)
+        client = TestClient(app)
+        self.assertEqual(client.get("/api/jarvis/conversations").status_code, 200)
+        self.assertEqual(client.get("/api/jarvis/knowledge/sources").status_code, 200)
+        st_resp = client.get("/api/jarvis/state")
+        self.assertEqual(st_resp.status_code, 200)
+        self.assertIn("user", st_resp.json())
+        self.assertIn("chrome_bridge_dir", st_resp.json())
 
 
 if __name__ == "__main__":

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -27,6 +29,9 @@ class TelemetryHub:
         self._gpu_handle = None
         self._gpu_fallback: dict[str, Any] | None = None
         self._gpu_fallback_at = float("-inf")
+        self._agent_lock = threading.Lock()
+        self._disks_cache: dict[str, Any] = {}
+        self._disks_cache_at = float("-inf")
         try:
             import pynvml
         except ImportError as exc:
@@ -83,44 +88,56 @@ class TelemetryHub:
             return default
 
     def update_agent(self, agent_id: str, status: str | None = None, task: str | None = None, progress: int | None = None) -> dict[str, Any]:
-        data = self.read_agents()
-        now_str = time.strftime("%H:%M:%S")
-        found = False
-        for ag in data["agents"]:
-            if ag.get("id") == agent_id:
-                if status is not None:
-                    ag["status"] = status
-                if task is not None:
-                    ag["task"] = task
-                if progress is not None:
-                    ag["progress"] = max(0, min(100, int(progress)))
-                ag["updatedAt"] = now_str
-                if ag.get("tasks"):
-                    t0 = ag["tasks"][0]
+        with self._agent_lock:
+            data = self.read_agents()
+            now_str = time.strftime("%H:%M:%S")
+            found = False
+            for ag in data["agents"]:
+                if ag.get("id") == agent_id:
                     if status is not None:
-                        t0["status"] = status
+                        ag["status"] = status
                     if task is not None:
-                        t0["task"] = task
+                        ag["task"] = task
                     if progress is not None:
-                        t0["progress"] = ag["progress"]
-                    t0["updatedAt"] = now_str
-                found = True
-                break
-        if not found:
-            data["agents"].append(
-                {
-                    "id": agent_id,
-                    "name": agent_id.capitalize(),
-                    "status": status or "idle",
-                    "task": task or "等待指派任務...",
-                    "progress": max(0, min(100, int(progress or 0))),
-                    "updatedAt": now_str,
-                }
-            )
-        path = self._agent_status_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        return data
+                        ag["progress"] = max(0, min(100, int(progress)))
+                    ag["updatedAt"] = now_str
+                    if ag.get("tasks"):
+                        t0 = ag["tasks"][0]
+                        if status is not None:
+                            t0["status"] = status
+                        if task is not None:
+                            t0["task"] = task
+                        if progress is not None:
+                            t0["progress"] = ag["progress"]
+                        t0["updatedAt"] = now_str
+                    found = True
+                    break
+            if not found:
+                data["agents"].append(
+                    {
+                        "id": agent_id,
+                        "name": agent_id.capitalize(),
+                        "status": status or "idle",
+                        "task": task or "等待指派任務...",
+                        "progress": max(0, min(100, int(progress or 0))),
+                        "updatedAt": now_str,
+                    }
+                )
+            path = self._agent_status_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp, path)
+            return data
+
+    def close(self) -> None:
+        if self._nvml is not None:
+            try:
+                self._nvml.nvmlShutdown()
+            except Exception:
+                pass
+            self._nvml = None
+            self._gpu_handle = None
 
     def query_gpu(self) -> dict[str, Any]:
         if self._nvml is not None and self._gpu_handle is not None:
@@ -217,17 +234,21 @@ class TelemetryHub:
         self._prev_disk = disk_io
         self._prev_disk_ts = now
 
-        disks = {}
-        for drive in ("C:\\", "E:\\"):
-            try:
-                du = psutil.disk_usage(drive)
-                disks[drive[0]] = {
-                    "free_gb": round(du.free / (1024**3), 1),
-                    "total_gb": round(du.total / (1024**3), 1),
-                    "percent": round(du.percent),
-                }
-            except OSError:
-                pass
+        if now - self._disks_cache_at >= 5.0:
+            disks: dict[str, Any] = {}
+            for drive in ("C:\\", "E:\\"):
+                try:
+                    du = psutil.disk_usage(drive)
+                    disks[drive[0]] = {
+                        "free_gb": round(du.free / (1024**3), 1),
+                        "total_gb": round(du.total / (1024**3), 1),
+                        "percent": round(du.percent),
+                    }
+                except OSError:
+                    pass
+            self._disks_cache = disks
+            self._disks_cache_at = now
+        disks = self._disks_cache
 
         gpu_info = self.query_gpu()
         return {

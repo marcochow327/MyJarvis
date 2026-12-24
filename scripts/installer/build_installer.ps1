@@ -5,19 +5,19 @@ $distDir = Join-Path $root "dist"
 New-Item -ItemType Directory -Force -Path $distDir | Out-Null
 
 if (Test-Path $iscc) {
-    & $iscc (Join-Path $PSScriptRoot "OpenJarvis.iss")
+    & $iscc (Join-Path $PSScriptRoot "MyJarvis.iss")
     Write-Output "[installer] Built Inno Setup installer in $distDir"
 } else {
-    $zipPath = Join-Path $distDir "OpenJarvis-Portable.zip"
+    $zipPath = Join-Path $distDir "MyJarvis-Portable.zip"
     if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
     $items = @(
-        (Join-Path $root "JarvisDesktop.exe"),
+        (Join-Path $root "MyJarvis.exe"),
         (Join-Path $root "README.md"),
         (Join-Path $root "pyproject.toml"),
         (Join-Path $root "configs"),
         (Join-Path $root "jarvis-chrome-bridge"),
-        (Join-Path $root "scripts\launcher\JarvisTray.exe"),
-        (Join-Path $root "scripts\installer\Install_Jarvis.ps1")
+        (Join-Path $root "scripts\launcher\MyJarvisTray.exe"),
+        (Join-Path $root "scripts\installer\Install_MyJarvis.ps1")
     ) | Where-Object { Test-Path $_ }
     Compress-Archive -Path $items -DestinationPath $zipPath -CompressionLevel Optimal
     $info = Get-Item $zipPath

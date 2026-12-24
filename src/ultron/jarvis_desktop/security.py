@@ -6,7 +6,8 @@ import re
 import secrets
 from pathlib import Path
 
-from fastapi import HTTPException, Request
+from fastapi import HTTPException
+from starlette.requests import HTTPConnection
 
 SESSION_TOKEN = secrets.token_hex(32)
 TOKEN_PATH = Path.home() / ".openjarvis" / "session.token"
@@ -39,7 +40,7 @@ def is_allowed_origin(origin: str, *, allow_extension: bool = False) -> bool:
     return False
 
 
-async def verify_local_request(request: Request) -> None:
+async def verify_local_request(request: HTTPConnection) -> None:
     path = request.url.path
     origin = request.headers.get("origin", "").strip()
     sec_fetch = request.headers.get("sec-fetch-site", "").strip().lower()
@@ -59,7 +60,7 @@ async def verify_local_request(request: Request) -> None:
     if path in _TOKEN_EXEMPT_PATHS:
         return
 
-    if request.method.upper() in ("POST", "PUT", "DELETE", "PATCH"):
+    if getattr(request, "method", "GET").upper() in ("POST", "PUT", "DELETE", "PATCH"):
         tok = request.headers.get("x-jarvis-token", "").strip()
-        if tok != SESSION_TOKEN:
+        if not secrets.compare_digest(tok, SESSION_TOKEN):
             raise HTTPException(status_code=403, detail="缺少或無效的本機 Session Token（X-Jarvis-Token）")

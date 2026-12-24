@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 
-from ultron.jarvis_desktop.config import load_config, resolve_path
+from ultron.jarvis_desktop.config import detect_default_models_dir, load_config, resolve_path
 
 
 class SenseVoiceSTT:
@@ -23,7 +23,8 @@ class SenseVoiceSTT:
 
     def _model_files(self) -> tuple[Path, Path]:
         stt_cfg = self._cfg.get("stt", {})
-        model_dir = resolve_path(stt_cfg.get("model_dir", "E:/AI-Models/speech/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"))
+        default_dir = detect_default_models_dir(self._cfg) / "speech" / "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"
+        model_dir = resolve_path(stt_cfg.get("model_dir", str(default_dir)))
         model_path = model_dir / "model.int8.onnx"
         if not model_path.is_file():
             model_path = model_dir / "model.onnx"

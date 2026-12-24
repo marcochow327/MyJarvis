@@ -11,12 +11,13 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any
 
 import httpx
 
-from ultron.jarvis_desktop.config import load_config, load_state, resolve_path, save_state
+from ultron.jarvis_desktop.config import detect_default_models_dir, load_config, load_state, resolve_path, save_state
 
 _SAPI_LOCK = threading.Lock()
 _SAPI_CACHE: tuple[bool, str] | None = None
@@ -216,12 +217,31 @@ def _synthesize_local_hk_sapi(text: str, voice_pref: str = "Danny") -> bytes:
             comtypes.CoUninitialize()
 
 
+def _drain_pipe(stream: Any, buf: deque[str]) -> None:
+    if stream is None:
+        return
+    try:
+        for line in iter(stream.readline, ""):
+            s = line.rstrip("\r\n")
+            if s:
+                buf.append(s)
+    except Exception:
+        pass
+    finally:
+        try:
+            stream.close()
+        except Exception:
+            pass
+
+
 class CosyVoiceTTSAdapter:
     def __init__(self, cfg: dict[str, Any] | None = None) -> None:
         self._cfg = cfg or load_config()
         self._lock = threading.Lock()
         self._proc: subprocess.Popen[str] | None = None
         self._last_error: str = ""
+        self._stderr_lines: deque[str] = deque(maxlen=200)
+        self._stderr_thread: threading.Thread | None = None
 
     def _tts_cfg(self) -> dict[str, Any]:
         return self._cfg.get("tts", {})
@@ -234,13 +254,14 @@ class CosyVoiceTTSAdapter:
 
     def _paths(self) -> tuple[Path, Path, Path, Path]:
         t = self._tts_cfg()
-        py = resolve_path(t.get("python_exe", "E:/AI-Models/speech/cosyvoice-venv/Scripts/python.exe"))
-        repo = resolve_path(t.get("repo_dir", "E:/AI-Models/speech/CosyVoice"))
-        model = resolve_path(t.get("model_dir", "E:/AI-Models/speech/CosyVoice2-0.5B"))
+        models_root = detect_default_models_dir(self._cfg) / "speech"
+        py = resolve_path(t.get("python_exe", str(models_root / "cosyvoice-venv" / "Scripts" / "python.exe")))
+        repo = resolve_path(t.get("repo_dir", str(models_root / "CosyVoice")))
+        model = resolve_path(t.get("model_dir", str(models_root / "CosyVoice2-0.5B")))
         prompt = resolve_path(
             t.get(
                 "prompt_wav",
-                "E:/AI-Models/speech/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09/test_wavs/yue.wav",
+                str(models_root / "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09" / "test_wavs" / "yue.wav"),
             )
         )
         return py, repo, model, prompt
@@ -407,6 +428,7 @@ class CosyVoiceTTSAdapter:
                 str(t.get("device", "auto")),
             ]
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            self._stderr_lines.clear()
             self._proc = subprocess.Popen(
                 cmd,
                 stdout=subprocess.PIPE,
@@ -414,11 +436,26 @@ class CosyVoiceTTSAdapter:
                 text=True,
                 creationflags=flags,
             )
+            threading.Thread(
+                target=_drain_pipe,
+                args=(self._proc.stdout, deque(maxlen=20)),
+                daemon=True,
+                name="cosyvoice-stdout-drain",
+            ).start()
+            self._stderr_thread = threading.Thread(
+                target=_drain_pipe,
+                args=(self._proc.stderr, self._stderr_lines),
+                daemon=True,
+                name="cosyvoice-stderr-drain",
+            )
+            self._stderr_thread.start()
 
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
             if self._proc and self._proc.poll() is not None:
-                err = (self._proc.stderr.read() if self._proc.stderr else "").strip()
+                if self._stderr_thread is not None:
+                    self._stderr_thread.join(timeout=0.5)
+                err = "\n".join(self._stderr_lines).strip()
                 self._last_error = f"CosyVoice worker 啟動失敗：{err[-400:]}" if err else "CosyVoice worker 異常結束"
                 return self.status()
             data = self._worker_health()
@@ -450,27 +487,31 @@ class CosyVoiceTTSAdapter:
                 "error": "純本機模式已封鎖網上語音引擎（Edge／Gemini），請改用 Windows 本機粵語或 CosyVoice2。",
             }
 
-        if mode == "edge_hk":
-            audio = _synthesize_edge_hk(clean, edge_voice)
-            return audio, "audio/mpeg", self.status()
+        try:
+            if mode == "edge_hk":
+                audio = _synthesize_edge_hk(clean, edge_voice)
+                return audio, "audio/mpeg", self.status()
 
-        if mode == "gemini_tts":
-            audio, mime = _synthesize_gemini_tts(clean, gemini_voice)
-            return audio, mime, self.status()
+            if mode == "gemini_tts":
+                audio, mime = _synthesize_gemini_tts(clean, gemini_voice)
+                return audio, mime, self.status()
 
-        if mode == "sapi_hk":
-            audio = _synthesize_local_hk_sapi(clean, self.get_sapi_voice())
-            return audio, "audio/wav", self.status()
+            if mode == "sapi_hk":
+                audio = _synthesize_local_hk_sapi(clean, self.get_sapi_voice())
+                return audio, "audio/wav", self.status()
 
-        if mode == "cosyvoice":
-            if self._worker_health() is None:
-                self.ensure_started(timeout_s=45.0)
-            health = self._worker_health()
-            if health and health.get("ready"):
-                r = httpx.post(f"{self._worker_url()}/synthesize", json={"text": clean}, timeout=25.0)
-                if r.status_code == 200 and len(r.content) > 100:
-                    return r.content, "audio/wav", self.status()
-            return None, "audio/wav", self.status()
+            if mode == "cosyvoice":
+                if self._worker_health() is None:
+                    self.ensure_started(timeout_s=45.0)
+                health = self._worker_health()
+                if health and health.get("ready"):
+                    r = httpx.post(f"{self._worker_url()}/synthesize", json={"text": clean}, timeout=25.0)
+                    if r.status_code == 200 and len(r.content) > 100:
+                        return r.content, "audio/wav", self.status()
+                return None, "audio/wav", self.status()
+        except Exception as exc:
+            self._last_error = str(exc)
+            return None, "audio/wav", {**self.status(), "ready": False, "error": str(exc)}
 
         # mode == "auto": Edge 粵語優先 -> Gemini 3.8 TTS -> CosyVoice2 GPU -> 本機 SAPI zh-HK
         if privacy_mode != "strict" and _has_edge_tts():

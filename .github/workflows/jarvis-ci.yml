@@ -18,16 +18,21 @@ jobs:
         with:
           node-version: "22"
       - name: Install Python test dependencies
-        run: python -m pip install --disable-pip-version-check fastapi httpx numpy opencc-python-reimplemented psutil pydantic croniter
+        run: python -m pip install --disable-pip-version-check fastapi httpx numpy opencc-python-reimplemented psutil pydantic croniter ruff
+      - name: Run Ruff lint on jarvis_desktop
+        run: ruff check --select F,E9 src/ultron/jarvis_desktop tests/jarvis_desktop
       - name: Run Python unit tests
         run: |
           $env:PYTHONPATH = "src"
           python -m unittest discover -s tests/jarvis_desktop -p "test_*.py" -v
+          $env:PYTHONPATH = "src;tests"
+          python -c "import test_wake_word as tw; tw.test_match_jarvis_command(); tw.test_match_cantonese_wake_alias(); tw.test_match_alternate_cantonese_wake_alias(); tw.test_match_new_cantonese_wake_aliases(); tw.test_open_mic_is_not_a_wake_alias()"
       - name: Pin the frontend package-manager version
         run: npm install --global npm@11.19.0
-      - name: Frontend tests and Windows release build
+      - name: Frontend typecheck, tests and Windows release build
         working-directory: frontend
         run: |
           npm ci
+          npx tsc -b --noEmit
           npm test
           npm run build

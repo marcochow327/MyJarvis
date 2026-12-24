@@ -116,6 +116,81 @@ atexit.register(_TOOL_RUNNER.shutdown)
 # ---------------------------------------------------------------------------
 
 
+def validate_json_schema(params: Dict[str, Any], schema: Dict[str, Any]) -> List[str]:
+    """Validate *params* against a JSON Schema subset without external deps."""
+    if not schema:
+        return []
+    errors: List[str] = []
+    if schema.get("type") == "object" and not isinstance(params, dict):
+        return [f"Expected object, got {type(params).__name__}"]
+
+    required = schema.get("required") or []
+    for req_key in required:
+        if req_key not in params:
+            errors.append(f"Missing required parameter '{req_key}'")
+
+    props = schema.get("properties") or {}
+    if schema.get("additionalProperties") is False:
+        for key in params:
+            if key not in props:
+                errors.append(f"Unexpected parameter '{key}'")
+
+    for key, val in params.items():
+        prop = props.get(key)
+        if not isinstance(prop, dict):
+            continue
+        expected_type = prop.get("type")
+        if expected_type == "string":
+            if not isinstance(val, str):
+                errors.append(f"Parameter '{key}' must be a string")
+                continue
+            if "minLength" in prop and len(val) < int(prop["minLength"]):
+                errors.append(f"Parameter '{key}' length < {prop['minLength']}")
+            if "maxLength" in prop and len(val) > int(prop["maxLength"]):
+                errors.append(f"Parameter '{key}' length > {prop['maxLength']}")
+        elif expected_type == "integer":
+            if isinstance(val, bool) or not isinstance(val, int):
+                errors.append(f"Parameter '{key}' must be an integer")
+                continue
+            if "minimum" in prop and val < prop["minimum"]:
+                errors.append(f"Parameter '{key}' must be >= {prop['minimum']}")
+            if "maximum" in prop and val > prop["maximum"]:
+                errors.append(f"Parameter '{key}' must be <= {prop['maximum']}")
+        elif expected_type == "number":
+            if isinstance(val, bool) or not isinstance(val, (int, float)):
+                errors.append(f"Parameter '{key}' must be a number")
+                continue
+            if "minimum" in prop and val < prop["minimum"]:
+                errors.append(f"Parameter '{key}' must be >= {prop['minimum']}")
+            if "maximum" in prop and val > prop["maximum"]:
+                errors.append(f"Parameter '{key}' must be <= {prop['maximum']}")
+        elif expected_type == "boolean":
+            if not isinstance(val, bool):
+                errors.append(f"Parameter '{key}' must be a boolean")
+                continue
+        elif expected_type == "array":
+            if not isinstance(val, list):
+                errors.append(f"Parameter '{key}' must be an array")
+                continue
+            if "minItems" in prop and len(val) < int(prop["minItems"]):
+                errors.append(f"Parameter '{key}' must have >= {prop['minItems']} items")
+            if "maxItems" in prop and len(val) > int(prop["maxItems"]):
+                errors.append(f"Parameter '{key}' must have <= {prop['maxItems']} items")
+        elif expected_type == "object":
+            if not isinstance(val, dict):
+                errors.append(f"Parameter '{key}' must be an object")
+                continue
+
+        if "enum" in prop and val not in prop["enum"]:
+            errors.append(f"Parameter '{key}' must be one of {prop['enum']}")
+
+    return errors
+
+
+_NON_LOCAL_TOOL_NAMES = frozenset({"web_search", "http_request", "weather", "browser"})
+_REMOTE_CAPABILITY_PREFIXES = ("network:", "cloud:")
+
+
 @dataclass(slots=True)
 class ToolSpec:
     """Declarative description of a tool's interface and characteristics."""
@@ -130,6 +205,9 @@ class ToolSpec:
     timeout_seconds: float = 30.0
     required_capabilities: List[str] = field(default_factory=list)
     metadata: Dict[str, Any] = field(default_factory=dict)
+    safety_level: str = "read_only"
+    output_schema: Dict[str, Any] = field(default_factory=dict)
+    strict_schema: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -202,6 +280,7 @@ class ToolExecutor:
         agent_id: str = "",
         boundary_guard: Optional[Any] = None,
         rate_limiter: Optional[Any] = None,
+        local_only: bool = False,
     ) -> None:
         self._tools: Dict[str, BaseTool] = {t.spec.name: t for t in tools}
         self._bus = bus
@@ -212,6 +291,7 @@ class ToolExecutor:
         self._agent_id = agent_id
         self._boundary_guard = boundary_guard
         self._rate_limiter = rate_limiter
+        self._local_only = bool(local_only)
         # Running taint accumulated across this executor's tool calls. Data
         # detected as PII/secret in one tool's output taints every later call,
         # so a sink-policy violation (e.g. secret -> http_request) is caught
@@ -248,8 +328,22 @@ class ToolExecutor:
             with self._taint_lock:
                 self._session_taint = None
 
-    def execute(self, tool_call: ToolCall) -> ToolResult:
+    def execute(
+        self,
+        tool_call: ToolCall,
+        *,
+        cancel_event: Optional[threading.Event] = None,
+        timeout_override: Optional[float] = None,
+    ) -> ToolResult:
         """Parse arguments, dispatch to tool, measure latency, emit events."""
+        if cancel_event is not None and cancel_event.is_set():
+            return ToolResult(
+                tool_name=tool_call.name,
+                content=f"Tool '{tool_call.name}' was cancelled.",
+                success=False,
+                metadata={"error_code": "cancelled"},
+            )
+
         tool = self._tools.get(tool_call.name)
         if tool is None:
             return ToolResult(
@@ -257,6 +351,26 @@ class ToolExecutor:
                 content=f"Unknown tool: {tool_call.name}",
                 success=False,
             )
+
+        if self._local_only:
+            is_remote_cap = any(
+                str(cap).startswith(_REMOTE_CAPABILITY_PREFIXES)
+                for cap in tool.spec.required_capabilities
+            )
+            if (
+                not getattr(tool, "is_local", True)
+                or tool_call.name in _NON_LOCAL_TOOL_NAMES
+                or is_remote_cap
+            ):
+                return ToolResult(
+                    tool_name=tool_call.name,
+                    content=(
+                        f"Blocked in local-only mode: tool '{tool_call.name}' "
+                        "requires remote/network access."
+                    ),
+                    success=False,
+                    metadata={"error_code": "local_only_blocked", "is_local": False},
+                )
 
         # Parse arguments
         try:
@@ -276,6 +390,16 @@ class ToolExecutor:
                 ),
                 success=False,
             )
+
+        if tool.spec.strict_schema and tool.spec.parameters:
+            schema_errors = validate_json_schema(params, tool.spec.parameters)
+            if schema_errors:
+                return ToolResult(
+                    tool_name=tool_call.name,
+                    content="Invalid input: " + "; ".join(schema_errors),
+                    success=False,
+                    metadata={"error_code": "invalid_input", "validation_errors": schema_errors},
+                )
 
         # Rate limiting — checked before any other gate so a hammering
         # agent/skill can't burn through boundary/capability/taint checks.
@@ -432,10 +556,17 @@ class ToolExecutor:
             )
 
         # Execute with timeout
-        timeout = tool.spec.timeout_seconds or self._default_timeout
+        timeout = (
+            timeout_override
+            if timeout_override is not None
+            else (tool.spec.timeout_seconds or self._default_timeout)
+        )
         # perf_counter: time.time() is ~16 ms on Windows; fast tools read as 0 s.
         t0 = time.perf_counter()
-        future = _TOOL_RUNNER.submit(tool.execute, **params)
+        exec_params = dict(params)
+        if getattr(tool, "supports_cancellation", False) and cancel_event is not None:
+            exec_params["_cancel_event"] = cancel_event
+        future = _TOOL_RUNNER.submit(tool.execute, **exec_params)
         try:
             if future is None:
                 result = ToolResult(
@@ -446,8 +577,28 @@ class ToolExecutor:
                     ),
                     success=False,
                 )
-            else:
+            elif cancel_event is None:
                 result = future.result(timeout=timeout)
+            else:
+                deadline = time.monotonic() + float(timeout)
+                while True:
+                    if cancel_event.is_set():
+                        future.cancel()
+                        result = ToolResult(
+                            tool_name=tool_call.name,
+                            content=f"Tool '{tool_call.name}' was cancelled.",
+                            success=False,
+                            metadata={"error_code": "cancelled"},
+                        )
+                        break
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise concurrent.futures.TimeoutError()
+                    try:
+                        result = future.result(timeout=min(0.05, remaining))
+                        break
+                    except concurrent.futures.TimeoutError:
+                        continue
         except concurrent.futures.TimeoutError:
             # This succeeds for queued work. Python cannot stop an already-running
             # function, but the bounded daemon runner prevents it from spawning an
@@ -462,6 +613,7 @@ class ToolExecutor:
                 tool_name=tool_call.name,
                 content=(f"Tool '{tool_call.name}' timed out after {timeout:.0f}s."),
                 success=False,
+                metadata={"error_code": "timeout", "timeout_seconds": timeout},
             )
         except Exception as exc:
             result = ToolResult(

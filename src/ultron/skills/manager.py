@@ -36,9 +36,11 @@ class SkillManager:
         *,
         capability_policy: Optional[Any] = None,
         overlay_dir: Optional[Path] = None,
+        local_only: bool = False,
     ) -> None:
         self._bus = bus
         self._capability_policy = capability_policy
+        self._local_only = bool(local_only)
         self._skills: Dict[str, SkillManifest] = {}
         self._tool_executor: Optional[ToolExecutor] = None
         if overlay_dir is None:
@@ -169,6 +171,14 @@ class SkillManager:
         """Return the names of all registered skills."""
         return list(self._skills.keys())
 
+    def list_manifests(self) -> List[SkillManifest]:
+        """Return all registered skill manifests."""
+        return list(self._skills.values())
+
+    def set_local_only(self, local_only: bool) -> None:
+        """Enable or disable strict local-only execution."""
+        self._local_only = bool(local_only)
+
     # ------------------------------------------------------------------
     # Tool wrapping
     # ------------------------------------------------------------------
@@ -196,7 +206,11 @@ class SkillManager:
             if manifest.disable_model_invocation:
                 continue
             real_executor = executor or _NullToolExecutor()
-            skill_exec = SkillExecutor(real_executor, bus=self._bus)
+            skill_exec = SkillExecutor(
+                real_executor,
+                bus=self._bus,
+                local_only=self._local_only,
+            )
 
             # Wire sub-skill resolver so nested skill_name steps can delegate back
             skill_exec.set_skill_resolver(self._make_resolver())
@@ -367,6 +381,10 @@ class SkillManager:
         self,
         name: str,
         context: Optional[Dict[str, Any]] = None,
+        *,
+        timeout_seconds: Optional[float] = None,
+        cancel_event: Optional[Any] = None,
+        local_only: Optional[bool] = None,
     ) -> SkillResult:
         """Resolve and execute a skill by name.
 
@@ -382,12 +400,19 @@ class SkillManager:
         SkillResult
         """
         manifest = self.resolve(name)
+        eff_local_only = self._local_only if local_only is None else bool(local_only)
         executor = SkillExecutor(
             self._tool_executor or _NullToolExecutor(),
             bus=self._bus,
+            local_only=eff_local_only,
         )
         executor.set_skill_resolver(self._make_resolver())
-        return executor.run(manifest, initial_context=context)
+        return executor.run(
+            manifest,
+            initial_context=context,
+            timeout_seconds=timeout_seconds,
+            cancel_event=cancel_event,
+        )
 
     # ------------------------------------------------------------------
     # Configuration

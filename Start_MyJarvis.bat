@@ -1,5 +1,5 @@
 @echo off
-title Jarvis Desktop (Local Cantonese)
+title MyJarvis (Local Cantonese)
 cd /d "%~dp0"
 if not exist ".venv\Scripts\python.exe" (
   echo [錯誤] 找不到 .venv\Scripts\python.exe

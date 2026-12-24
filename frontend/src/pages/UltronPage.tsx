@@ -1061,7 +1061,7 @@ export function UltronPage() {
       }
       if (!image && onPhone() && visionRef.current) {
         // No permission, or another app holds the camera: say so, or the AI answers without a picture.
-        const blind = 'My camera shows me nothing. Allow the camera for Ultron in Android’s settings, or close it and open it again.';
+        const blind = 'My camera shows me nothing. Allow the camera for MyJarvis in Android’s settings, or close it and open it again.';
         historyRef.current.pop(); // nobody answered this question
         say({ role: 'ultron', text: blind });
         go('speaking');
@@ -1725,7 +1725,7 @@ export function UltronPage() {
       )}
       {headKept.current && (
         <div className="jv-humanoid" style={covered || look !== 'humanoid' ? { display: 'none' } : shown !== look ? { opacity: 0 } : undefined} aria-hidden>
-          <iframe ref={humanoidRef} src={`${humanoidOrigin}/sentinel/index.html`} title="Ultron humanoid" tabIndex={-1}
+          <iframe ref={humanoidRef} src={`${humanoidOrigin}/sentinel/index.html`} title="MyJarvis humanoid" tabIndex={-1}
             // its own opaque origin: code it loads from the CDN can never call Ultron's API
             sandbox="allow-scripts"
             // Android shows a blank white page until it has loaded
@@ -1736,8 +1736,8 @@ export function UltronPage() {
       <div className="jv-grid" aria-hidden />
       {/* Credit on every launch and in every screen recording */}
       <div className="jv-splash" aria-hidden>
-        <div className="jv-brand">U·L·T·R·O·N</div>
-        <div className="jv-sub">Open Ultron · by Nitish</div>
+        <div className="jv-brand">M·Y·J·A·R·V·I·S</div>
+        <div className="jv-sub">MyJarvis · by Nitish</div>
         <div className="jv-sub jv-url">{REPO}</div>
       </div>
 
@@ -1783,7 +1783,7 @@ export function UltronPage() {
                 ))}
               </ol>
             ) : (
-              <p className="ph-empty">{link === 'synced' ? 'Nothing yet. Ask me to do something on your PC.' : 'Link your PC in Settings to see what Ultron does there.'}</p>
+              <p className="ph-empty">{link === 'synced' ? 'Nothing yet. Ask me to do something on your PC.' : 'Link your PC in Settings to see what MyJarvis does there.'}</p>
             )
           }
           pc={
@@ -1810,12 +1810,12 @@ export function UltronPage() {
       <>
       <header className="jv-top">
         <div>
-          <div className="jv-brand">U·L·T·R·O·N</div>
+          <div className="jv-brand">M·Y·J·A·R·V·I·S</div>
           <div className="jv-sub">
             {link === 'pc' ? 'Neural interface · online' : link === 'synced' ? 'Phone · linked to PC' : 'Phone · standalone'}
           </div>
           <a className="jv-credit" href={`https://${REPO}`} target="_blank" rel="noopener noreferrer">
-            Open Ultron · {REPO}
+            MyJarvis · {REPO}
           </a>
         </div>
         <div className="jv-top-right">
@@ -1828,11 +1828,11 @@ export function UltronPage() {
             onClick={() => setVision((v) => !v)}
             aria-label={vision ? 'Exit vision mode' : 'Vision mode'}
             aria-pressed={vision}
-            title="Vision mode: show Ultron anything through your webcam"
+            title="Vision mode: show MyJarvis anything through your webcam"
           >
             <Eye size={18} />
           </button>
-          <button className="jv-icon" onClick={openActions} aria-label="Activity log" title="Everything Ultron did">
+          <button className="jv-icon" onClick={openActions} aria-label="Activity log" title="Everything MyJarvis did">
             <History size={18} />
           </button>
           <button className="jv-icon" onClick={() => setShowSettings(true)} aria-label="Settings">
@@ -1968,7 +1968,7 @@ export function UltronPage() {
           </div>
         </aside>
 
-        <aside className={`jv-panel jv-now ${folded.now ? 'jv-folded' : ''}`} aria-label="What Ultron is doing" aria-live="polite">
+        <aside className={`jv-panel jv-now ${folded.now ? 'jv-folded' : ''}`} aria-label="What MyJarvis is doing" aria-live="polite">
           <button className="jv-fold" onClick={() => fold('now')} aria-expanded={!folded.now}>
             <h2>Now</h2>
             <span className="jv-sum"><span className={`jv-pulse jv-pulse-${phase}`} />{statusText}</span>
@@ -2081,7 +2081,7 @@ export function UltronPage() {
             ))}
           </div>
         )}
-        <label className="sr-only" htmlFor="jv-input">Message Ultron</label>
+        <label className="sr-only" htmlFor="jv-input">Message MyJarvis</label>
         <input id="jv-input" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Type a command…" autoComplete="off" />
         <button type="submit" className="jv-icon" aria-label="Send" disabled={!draft.trim()}>
           <Send size={18} />
@@ -2099,7 +2099,7 @@ export function UltronPage() {
                 <X size={18} />
               </button>
             </div>
-            <p className="jv-hint">Every tool Ultron used, newest first. Secrets and codes are hidden.</p>
+            <p className="jv-hint">Every tool MyJarvis used, newest first. Secrets and codes are hidden.</p>
             {actions.length === 0 && <p className="jv-hint">Nothing yet.</p>}
             <ol>
               {actions.map((a, i) => (
@@ -2122,9 +2122,9 @@ export function UltronPage() {
       {tour !== null && <UltronTour key={tour} start={tour} onClose={closeTour} />}
       {support && tour === null && (
         <div className="jv-scrim jv-tour-scrim" onClick={closeSupport}>
-          <section className="jv-panel jv-support" role="dialog" aria-label="Support Ultron" onClick={(e) => e.stopPropagation()}>
+          <section className="jv-panel jv-support" role="dialog" aria-label="Support MyJarvis" onClick={(e) => e.stopPropagation()}>
             <header className="jv-support-top">
-              <small>{month.done ? 'ULTRON // YOUR MONTH, WRAPPED' : 'ULTRON // HELLO, HUMAN'}</small>
+              <small>{month.done ? 'MYJARVIS // YOUR MONTH, WRAPPED' : 'MYJARVIS // HELLO, HUMAN'}</small>
               <button className="jv-icon" onClick={closeSupport} aria-label="Close" autoFocus>
                 <X size={18} />
               </button>
@@ -2181,7 +2181,7 @@ export function UltronPage() {
               <a href={`https://${REPO}#hall-of-fame`} target="_blank" rel="noopener noreferrer">
                 Hall of fame ♥
               </a>
-              . Built by one human, mostly at 3 AM; Ultron stays free either way.{' '}
+              . Built by one human, mostly at 3 AM; MyJarvis stays free either way.{' '}
               <button className="jv-later" onClick={closeSupport}>
                 Maybe later
               </button>
@@ -2227,7 +2227,7 @@ export function UltronPage() {
       )}
       {showSettings && !onPhone() && (
         <div className="jv-scrim" onClick={() => setShowSettings(false)}>
-          <aside className="jv-drawer" role="dialog" aria-label="Ultron settings" onClick={(e) => e.stopPropagation()}>
+          <aside className="jv-drawer" role="dialog" aria-label="MyJarvis settings" onClick={(e) => e.stopPropagation()}>
             <div className="jv-drawer-head">
               <h2>Settings</h2>
               <button className="jv-icon" onClick={() => setShowSettings(false)} aria-label="Close settings">
@@ -2408,11 +2408,11 @@ export function UltronPage() {
               <legend>Owner lock</legend>
               <label className="jv-check">
                 <input type="checkbox" checked={locked} onChange={(e) => toggleOwner(e.target.checked)} />
-                Lock this Ultron to me
+                Lock this MyJarvis to me
               </label>
               <p className="jv-hint">
-                On, only this window can change or restart Ultron. A copied build has no key, so it
-                can’t claim to be yours. Off, Ultron runs open for anyone.
+                On, only this window can change or restart MyJarvis. A copied build has no key, so it
+                can’t claim to be yours. Off, MyJarvis runs open for anyone.
               </p>
             </fieldset>
             <fieldset>
@@ -2429,7 +2429,7 @@ export function UltronPage() {
               </button>
               {pairing && (
                 <p className="jv-hint jv-pair">
-                  {pairing.address && <><LinkQr address={pairing.address} pairKey={pairing.key} /><br />On the phone: Ultron, Settings, Your PC, Linked to my PC, Scan the QR code. The phone also gets your AI keys (nothing else), so keep this code to yourself.<br /></>}
+                  {pairing.address && <><LinkQr address={pairing.address} pairKey={pairing.key} /><br />On the phone: MyJarvis, Settings, Your PC, Linked to my PC, Scan the QR code. The phone also gets your AI keys (nothing else), so keep this code to yourself.<br /></>}
                   PC address: {pairing.address ?? 'install Tailscale, sign in, then press Pair again'}
                   <br />
                   Pairing key: <code>{pairing.key}</code>
@@ -2482,7 +2482,7 @@ export function UltronPage() {
               Reset to defaults
             </button>
             <button className="jv-reset" onClick={() => (setShowSettings(false), setSupport(true))}>
-              Support Ultron ♥
+              Support MyJarvis ♥
             </button>
           </aside>
         </div>

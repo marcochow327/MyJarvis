@@ -10,6 +10,7 @@ import socket
 import subprocess
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any, AsyncIterator
 
@@ -19,6 +20,9 @@ import psutil
 
 from ultron.jarvis_desktop.config import (
     assert_not_forbidden_drive,
+    default_locmodel_dir,
+    detect_default_models_dir,
+    get_user_display_name,
     load_config,
     load_state,
     resolve_path,
@@ -35,7 +39,7 @@ _IMAGE_VIDEO_KEYWORDS = (
     "qwen3vl_32b_minimax",
 )
 
-def _build_cantonese_system_prompt(is_first_turn: bool) -> str:
+def _build_cantonese_system_prompt(is_first_turn: bool, user_name: str = "") -> str:
     from datetime import datetime
 
     now = datetime.now().astimezone()
@@ -47,13 +51,126 @@ def _build_cantonese_system_prompt(is_first_turn: bool) -> str:
         "請一律使用簡潔、自然地道嘅繁體中文（香港廣東話口語或書面語）回覆，絕對唔可以用簡體中文，語氣自然唔好機械式；"
         "如有比較、統計或預報數據，先用 1 至 2 句講重點，必要時再附簡潔 Markdown 表格。"
     )
+    name = (user_name or "").strip()
+    has_name = bool(name and name != "用家")
     if is_first_turn:
-        return base + "用戶叫 Marco，今次係本輪對話第一次互動，可以自然稱呼一次「Marco」（無須過度客套）。"
-    return base + "對話已經進行中，請直接自然回答問題，唔好再喺開頭重複叫「Marco」或者再次打招呼。"
+        if has_name:
+            return base + f"用戶叫 {name}，今次係本輪對話第一次互動，可以自然稱呼一次「{name}」（無須過度客套）。"
+        return base + "今次係本輪對話第一次互動，請自然簡潔回應。"
+    if has_name:
+        return base + f"對話已經進行中，請直接自然回答問題，唔好再喺開頭重複叫「{name}」或者再次打招呼。"
+    return base + "對話已經進行中，請直接自然回答問題，無須再次打招呼。"
 
 
-def _strip_redundant_name_prefix(text: str) -> str:
-    return re.sub(r"^(?:你好[，,\s]*)?Marco[，,：:！!\s]+", "", text or "", flags=re.I).lstrip()
+def _strip_redundant_name_prefix(text: str, user_name: str = "") -> str:
+    name = (user_name or "").strip()
+    if not name or name == "用家":
+        return text or ""
+    return re.sub(rf"^(?:你好[，,\s]*)?{re.escape(name)}[，,：:！!\s]+", "", text or "", flags=re.I).lstrip()
+
+
+def _extract_last_user_text(messages: list[dict[str, Any]]) -> str:
+    for m in reversed(messages):
+        if m.get("role") != "user":
+            continue
+        c = m.get("content")
+        if isinstance(c, str):
+            return c.strip()
+        if isinstance(c, list):
+            parts = [
+                str(p.get("text", ""))
+                for p in c
+                if isinstance(p, dict) and p.get("type") == "text" and p.get("text")
+            ]
+            return "\n".join(parts).strip()
+    return ""
+
+
+class StreamingHKConverter:
+    """串流級 OpenCC 繁體轉換狀態機：保留 Markdown 程式碼區塊與行內程式碼不轉換。"""
+
+    def __init__(self, converter: Any, *, strip_name: str = "") -> None:
+        self._conv = converter
+        self._strip_name = (strip_name or "").strip()
+        self._prefix_done = not bool(self._strip_name and self._strip_name != "用家")
+        self._prefix_buf = ""
+        self._buf = ""
+        self._in_fence = False
+        self._in_inline = False
+
+    def _convert_prose(self, text: str) -> str:
+        if not text:
+            return ""
+        return str(self._conv.convert(text))
+
+    def _apply_prefix_filter(self, text: str, *, force: bool = False) -> str:
+        if self._prefix_done:
+            return text
+        self._prefix_buf += text
+        if not force and len(self._prefix_buf) < 20 and "\n" not in self._prefix_buf:
+            return ""
+        out = _strip_redundant_name_prefix(self._prefix_buf, self._strip_name)
+        self._prefix_buf = ""
+        self._prefix_done = True
+        return out
+
+    def feed(self, chunk: str) -> str:
+        if not chunk:
+            return ""
+        self._buf += chunk
+        out: list[str] = []
+        i = 0
+        prose_start = 0
+        n = len(self._buf)
+
+        while i < n:
+            if self._buf[i] == "`":
+                if self._in_fence:
+                    if self._buf.startswith("```", i):
+                        out.append(self._buf[prose_start : i + 3])
+                        self._in_fence = False
+                        i += 3
+                        prose_start = i
+                        continue
+                    if i + 3 > n:
+                        break
+                    i += 1
+                    continue
+                if self._in_inline:
+                    out.append(self._buf[prose_start : i + 1])
+                    self._in_inline = False
+                    i += 1
+                    prose_start = i
+                    continue
+                if self._buf.startswith("```", i):
+                    out.append(self._convert_prose(self._buf[prose_start:i]))
+                    out.append("```")
+                    self._in_fence = True
+                    i += 3
+                    prose_start = i
+                    continue
+                if i + 3 > n:
+                    break
+                out.append(self._convert_prose(self._buf[prose_start:i]))
+                out.append("`")
+                self._in_inline = True
+                i += 1
+                prose_start = i
+                continue
+            i += 1
+
+        tail = self._buf[prose_start:i]
+        if tail:
+            out.append(tail if (self._in_fence or self._in_inline) else self._convert_prose(tail))
+        self._buf = self._buf[i:]
+        return self._apply_prefix_filter("".join(out), force=False)
+
+    def flush(self) -> str:
+        rem = ""
+        if self._buf:
+            rem = self._buf if (self._in_fence or self._in_inline) else self._convert_prose(self._buf)
+            self._buf = ""
+        return self._apply_prefix_filter(rem, force=True)
 
 
 def _format_gb(size_bytes: int) -> float:
@@ -66,6 +183,23 @@ def _port_in_use(port: int, host: str = "127.0.0.1") -> bool:
             return True
     except OSError:
         return False
+
+
+def _drain_stream(stream: Any, buf: deque[str]) -> None:
+    if stream is None:
+        return
+    try:
+        for line in iter(stream.readline, ""):
+            s = line.rstrip("\r\n")
+            if s:
+                buf.append(s)
+    except Exception:
+        pass
+    finally:
+        try:
+            stream.close()
+        except Exception:
+            pass
 
 
 class ModelManager:
@@ -81,13 +215,17 @@ class ModelManager:
         self._download_tasks: dict[str, asyncio.Task[Any]] = {}
         self._ollama_offline_until: float = 0.0
         self._ollama_last_err: str = ""
+        self._llama_stderr_lines: deque[str] = deque(maxlen=200)
+        self._llama_stderr_thread: threading.Thread | None = None
+        self._gguf_cache_key: str = ""
+        self._gguf_cache_at: float = float("-inf")
+        self._gguf_cache_items: list[dict[str, Any]] = []
 
     def _locmodel_paths(self) -> tuple[Path, Path]:
         loc = self._cfg.get("locmodel", {})
-        models_dir = resolve_path(loc.get("models_dir", "E:/AI-Models"))
-        settings_path = resolve_path(
-            loc.get("settings_path", "C:/Users/Marco/AppData/Local/LocModelData/settings.json")
-        )
+        models_dir = detect_default_models_dir(self._cfg)
+        loc_base = default_locmodel_dir()
+        settings_path = resolve_path(loc.get("settings_path", str(loc_base / "settings.json")))
         if settings_path.is_file():
             try:
                 data = json.loads(settings_path.read_text(encoding="utf-8"))
@@ -96,10 +234,8 @@ class ModelManager:
             except Exception:
                 pass
 
-        engine_json = resolve_path(
-            loc.get("engine_json_path", "C:/Users/Marco/AppData/Local/LocModelData/engines/engine.json")
-        )
-        server_exe = Path("C:/Users/Marco/AppData/Local/LocModelData/engines/b13569-cuda-12.4/llama-server.exe")
+        engine_json = resolve_path(loc.get("engine_json_path", str(loc_base / "engines" / "engine.json")))
+        server_exe = loc_base / "engines" / "b13569-cuda-12.4" / "llama-server.exe"
         if engine_json.is_file():
             try:
                 ed = json.loads(engine_json.read_text(encoding="utf-8"))
@@ -112,7 +248,22 @@ class ModelManager:
     def _ollama_url(self) -> str:
         return str(self._cfg.get("ollama", {}).get("base_url", "http://127.0.0.1:11434")).rstrip("/")
 
+    def _invalidate_gguf_cache(self) -> None:
+        with self._lock:
+            self._gguf_cache_at = float("-inf")
+            self._gguf_cache_items = []
+
     def _scan_locmodel_ggufs(self, models_dir: Path) -> list[dict[str, Any]]:
+        cache_key = str(models_dir)
+        now = time.monotonic()
+        with self._lock:
+            if (
+                self._gguf_cache_key == cache_key
+                and (now - self._gguf_cache_at) < 5.0
+                and self._gguf_cache_items
+            ):
+                return [dict(item) for item in self._gguf_cache_items]
+
         items: list[dict[str, Any]] = []
         if not models_dir.is_dir():
             return items
@@ -143,11 +294,16 @@ class ModelManager:
                     "format": "GGUF",
                     "path": str(p),
                     "mmproj_path": mmproj,
+                    "supports_vision": bool(mmproj),
                     "size_bytes": size_b,
                     "size_gb": _format_gb(size_b),
                     "status": "downloaded",
                 }
             )
+        with self._lock:
+            self._gguf_cache_key = cache_key
+            self._gguf_cache_at = time.monotonic()
+            self._gguf_cache_items = [dict(item) for item in items]
         return items
 
     def _query_ollama_models(self) -> tuple[list[dict[str, Any]], set[str], bool, str]:
@@ -177,7 +333,7 @@ class ModelManager:
                         "name": name,
                         "source": "ollama",
                         "format": "Ollama",
-                        "path": "C:/Users/Marco/.ollama/models",
+                        "path": str(Path.home() / ".ollama" / "models"),
                         "size_bytes": size_b,
                         "size_gb": _format_gb(size_b),
                         "status": "running" if name in running else "downloaded",
@@ -229,6 +385,7 @@ class ModelManager:
                         "name": f"{cp['name']} ({cp['model']})",
                         "source": "cloud",
                         "format": "Cloud API",
+                        "supports_vision": True,
                         "size_bytes": 0,
                         "size_gb": 0,
                         "status": "downloaded",
@@ -325,6 +482,10 @@ class ModelManager:
         listing = self.list_models()
         target = next((m for m in listing["models"] if m["id"] == model_id), None)
         if not target:
+            self._invalidate_gguf_cache()
+            listing = self.list_models()
+            target = next((m for m in listing["models"] if m["id"] == model_id), None)
+        if not target:
             self._last_error = f"找不到模型：{model_id}"
             raise ValueError(self._last_error)
         if target["status"] == "not_downloaded":
@@ -335,6 +496,11 @@ class ModelManager:
         self._last_error = ""
 
         if target["source"] in ("web_bridge", "cloud"):
+            from ultron.jarvis_desktop.privacy import is_local_only
+
+            if is_local_only(self._cfg):
+                self._last_error = f"純本機模式已啟用，已封鎖載入網上模型「{target['name']}」。"
+                raise RuntimeError(self._last_error)
             self._active_model = {**target, "status": "running"}
             save_state({"last_model_id": model_id}, self._cfg)
             return self._active_model
@@ -403,8 +569,12 @@ class ModelManager:
             "--fit-target",
             "512",
         ]
+        mmproj_path = str(target.get("mmproj_path") or "").strip()
+        if mmproj_path and Path(mmproj_path).is_file():
+            cmd.extend(["--mmproj", mmproj_path])
 
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        self._llama_stderr_lines.clear()
         self._llama_proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
@@ -414,13 +584,28 @@ class ModelManager:
             errors="replace",
             creationflags=flags,
         )
+        threading.Thread(
+            target=_drain_stream,
+            args=(self._llama_proc.stdout, deque(maxlen=20)),
+            daemon=True,
+            name="llama-stdout-drain",
+        ).start()
+        self._llama_stderr_thread = threading.Thread(
+            target=_drain_stream,
+            args=(self._llama_proc.stderr, self._llama_stderr_lines),
+            daemon=True,
+            name="llama-stderr-drain",
+        )
+        self._llama_stderr_thread.start()
 
         deadline = time.monotonic() + 75.0
         health_url = f"http://127.0.0.1:{port}/health"
         while time.monotonic() < deadline:
             if self._llama_proc.poll() is not None:
                 rc = self._llama_proc.returncode
-                stderr_txt = (self._llama_proc.stderr.read() if self._llama_proc.stderr else "").strip()
+                if self._llama_stderr_thread is not None:
+                    self._llama_stderr_thread.join(timeout=0.5)
+                stderr_txt = "\n".join(self._llama_stderr_lines).strip()
                 self._llama_proc = None
                 self._active_model = None
                 self._last_error = (
@@ -517,10 +702,12 @@ class ModelManager:
                                     last_emit = now
                                     on_progress(self._downloads[model_id])
                 part_path.replace(dest)
+                self._invalidate_gguf_cache()
                 self._downloads[model_id]["status"] = "downloaded"
                 self._downloads[model_id]["percent"] = 100.0
             except asyncio.CancelledError:
                 part_path.unlink(missing_ok=True)
+                self._invalidate_gguf_cache()
                 self._downloads.pop(model_id, None)
             except Exception as exc:
                 part_path.unlink(missing_ok=True)
@@ -562,23 +749,15 @@ class ModelManager:
             raise ValueError(f"找不到網上模型：{model_id}")
         return {**target, "status": "running"}
 
-    async def chat_completion(
+    def _build_payload_messages(
         self,
         messages: list[dict[str, Any]],
-        *,
-        temperature: float = 0.4,
-        max_tokens: int = 1024,
-        inject_cantonese_prompt: bool = True,
-        web_bridge: Any = None,
-        override_model_id: str | None = None,
-        memory_block: str = "",
-    ) -> dict[str, Any]:
-        model = self._describe_remote_model(override_model_id) if override_model_id else self._active_model
-        if not model:
-            raise RuntimeError("目前未載入任何模型，請先於上方下拉選單選擇網上模型或本機模型。")
-
+        inject_cantonese_prompt: bool,
+        memory_block: str,
+    ) -> tuple[list[dict[str, Any]], bool, str]:
+        user_name = get_user_display_name(self._cfg)
         is_first_turn = not any(m.get("role") == "assistant" for m in messages)
-        sys_prompt = _build_cantonese_system_prompt(is_first_turn)
+        sys_prompt = _build_cantonese_system_prompt(is_first_turn, user_name=user_name)
         if inject_cantonese_prompt and memory_block:
             sys_prompt = sys_prompt + "\n\n" + memory_block
         payload_msgs = list(messages)
@@ -590,19 +769,42 @@ class ModelManager:
                     **payload_msgs[0],
                     "content": sys_prompt + "\n" + str(payload_msgs[0].get("content", "")),
                 }
+        return payload_msgs, is_first_turn, user_name
 
-        from ultron.jarvis_desktop.privacy import get_privacy_mode, log_cloud_call, redact_messages, redact_text
+    async def chat_completion(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        temperature: float = 0.4,
+        max_tokens: int = 1024,
+        inject_cantonese_prompt: bool = True,
+        web_bridge: Any = None,
+        override_model_id: str | None = None,
+        memory_block: str = "",
+        local_only: bool = False,
+    ) -> dict[str, Any]:
+        model = self._describe_remote_model(override_model_id) if override_model_id else self._active_model
+        if not model:
+            raise RuntimeError("目前未載入任何模型，請先於上方下拉選單選擇網上模型或本機模型。")
+
+        payload_msgs, is_first_turn, user_name = self._build_payload_messages(
+            messages, inject_cantonese_prompt, memory_block
+        )
+
+        from ultron.jarvis_desktop.privacy import get_privacy_mode, is_local_only, log_cloud_call, redact_messages, redact_text
+
+        effective_local_only = bool(local_only) or is_local_only(self._cfg)
 
         src = model.get("source")
         if src == "web_bridge":
             if web_bridge is None:
                 raise RuntimeError("Chrome 橋接服務未就緒")
             provider = str(model.get("provider", "gemini"))
-            mode = get_privacy_mode(self._cfg)
+            mode = "strict" if effective_local_only else get_privacy_mode(self._cfg)
             if mode == "strict":
                 log_cloud_call(f"web-bridge:{provider}", str(model.get("name", provider)), len(payload_msgs), 0, blocked=True, mode=mode)
                 raise RuntimeError(f"私隱模式為「純本機」，已封鎖網上模型「{model.get('name', provider)}」。請改選本機模型，或到 設定 › 私隱與安全 切換模式。")
-            last_user = next((str(m["content"]) for m in reversed(messages) if m.get("role") == "user"), "").strip()
+            last_user = _extract_last_user_text(messages)
             mem_prefix = f"{memory_block}\n\n" if (inject_cantonese_prompt and memory_block) else ""
             if inject_cantonese_prompt:
                 prefix = (
@@ -620,7 +822,7 @@ class ModelManager:
             bridge_res = await web_bridge.ask(provider, full_prompt)
             out_txt = self.to_traditional_hk(bridge_res["reply"])
             if not is_first_turn:
-                out_txt = _strip_redundant_name_prefix(out_txt)
+                out_txt = _strip_redundant_name_prefix(out_txt, user_name)
             return {
                 "choices": [{"message": {"role": "assistant", "content": out_txt}}],
                 "raw_text": self.to_traditional_hk(bridge_res.get("raw_text", "")),
@@ -631,7 +833,7 @@ class ModelManager:
         if src == "cloud":
             from ultron.jarvis_desktop.cloud_models import chat_with_cloud_provider
 
-            mode = get_privacy_mode(self._cfg)
+            mode = "strict" if effective_local_only else get_privacy_mode(self._cfg)
             if mode == "strict":
                 log_cloud_call(str(model.get("id", "cloud")), str(model.get("name", "cloud")), len(payload_msgs), 0, blocked=True, mode=mode)
                 raise RuntimeError(f"私隱模式為「純本機」，已封鎖網上模型「{model.get('name', 'cloud')}」。請改選本機模型，或到 設定 › 私隱與安全 切換模式。")
@@ -642,7 +844,7 @@ class ModelManager:
             reply = await chat_with_cloud_provider(model["id"], payload_msgs, self._cfg)
             out_txt = self.to_traditional_hk(reply)
             if not is_first_turn:
-                out_txt = _strip_redundant_name_prefix(out_txt)
+                out_txt = _strip_redundant_name_prefix(out_txt, user_name)
             return {"choices": [{"message": {"role": "assistant", "content": out_txt}}], "model_name": model.get("name")}
 
         url = model["endpoint_url"]
@@ -664,7 +866,7 @@ class ModelManager:
             raw = choices[0]["message"].get("content", "")
             out_txt = self.to_traditional_hk(raw)
             if not is_first_turn:
-                out_txt = _strip_redundant_name_prefix(out_txt)
+                out_txt = _strip_redundant_name_prefix(out_txt, user_name)
             choices[0]["message"]["content"] = out_txt
         return data
 
@@ -675,6 +877,9 @@ class ModelManager:
         web_bridge_status: dict[str, Any] | None = None,
         privacy_mode: str = "guarded",
     ) -> list[dict[str, Any]]:
+        from ultron.jarvis_desktop.privacy import is_local_only
+
+        eff_privacy = "strict" if is_local_only(self._cfg) else privacy_mode
         listing = self.list_models(web_bridge_status)
         out: list[dict[str, Any]] = []
         for m in listing.get("models", []):
@@ -683,7 +888,7 @@ class ModelManager:
             if m.get("status") not in ("downloaded", "running"):
                 continue
             src = m.get("source")
-            if privacy_mode == "strict" and src in ("cloud", "web_bridge"):
+            if eff_privacy == "strict" and src in ("cloud", "web_bridge"):
                 continue
             if src == "web_bridge" and not m.get("bridge_online"):
                 continue
@@ -700,37 +905,30 @@ class ModelManager:
         web_bridge: Any = None,
         override_model_id: str | None = None,
         memory_block: str = "",
+        local_only: bool = False,
     ) -> AsyncIterator[dict[str, Any]]:
         model = self._describe_remote_model(override_model_id) if override_model_id else self._active_model
         if not model:
             raise RuntimeError("目前未載入任何模型，請先於上方下拉選單選擇網上模型或本機模型。")
 
-        is_first_turn = not any(m.get("role") == "assistant" for m in messages)
-        sys_prompt = _build_cantonese_system_prompt(is_first_turn)
-        if inject_cantonese_prompt and memory_block:
-            sys_prompt = sys_prompt + "\n\n" + memory_block
-        payload_msgs = list(messages)
-        if inject_cantonese_prompt:
-            if not payload_msgs or payload_msgs[0].get("role") != "system":
-                payload_msgs.insert(0, {"role": "system", "content": sys_prompt})
-            else:
-                payload_msgs[0] = {
-                    **payload_msgs[0],
-                    "content": sys_prompt + "\n" + str(payload_msgs[0].get("content", "")),
-                }
+        payload_msgs, is_first_turn, user_name = self._build_payload_messages(
+            messages, inject_cantonese_prompt, memory_block
+        )
 
-        from ultron.jarvis_desktop.privacy import get_privacy_mode, log_cloud_call, redact_messages, redact_text
+        from ultron.jarvis_desktop.privacy import get_privacy_mode, is_local_only, log_cloud_call, redact_messages, redact_text
+
+        effective_local_only = bool(local_only) or is_local_only(self._cfg)
 
         src = model.get("source")
         if src == "web_bridge":
             if web_bridge is None:
                 raise RuntimeError("Chrome 橋接服務未就緒")
             provider = str(model.get("provider", "gemini"))
-            mode = get_privacy_mode(self._cfg)
+            mode = "strict" if effective_local_only else get_privacy_mode(self._cfg)
             if mode == "strict":
                 log_cloud_call(f"web-bridge:{provider}", str(model.get("name", provider)), len(payload_msgs), 0, blocked=True, mode=mode)
                 raise RuntimeError(f"私隱模式為「純本機」，已封鎖網上模型「{model.get('name', provider)}」。請改選本機模型，或到 設定 › 私隱與安全 切換模式。")
-            last_user = next((str(m["content"]) for m in reversed(messages) if m.get("role") == "user"), "").strip()
+            last_user = _extract_last_user_text(messages)
             mem_prefix = f"{memory_block}\n\n" if (inject_cantonese_prompt and memory_block) else ""
             if inject_cantonese_prompt:
                 prefix = (
@@ -748,7 +946,7 @@ class ModelManager:
             bridge_res = await web_bridge.ask(provider, full_prompt)
             out_txt = self.to_traditional_hk(bridge_res["reply"])
             if not is_first_turn:
-                out_txt = _strip_redundant_name_prefix(out_txt)
+                out_txt = _strip_redundant_name_prefix(out_txt, user_name)
             if out_txt:
                 yield {"type": "delta", "text": out_txt}
             yield {
@@ -759,10 +957,15 @@ class ModelManager:
             }
             return
 
+        stream_conv = StreamingHKConverter(
+            self._converter,
+            strip_name="" if is_first_turn else user_name,
+        )
+
         if src == "cloud":
             from ultron.jarvis_desktop.cloud_models import stream_cloud_provider
 
-            mode = get_privacy_mode(self._cfg)
+            mode = "strict" if effective_local_only else get_privacy_mode(self._cfg)
             if mode == "strict":
                 log_cloud_call(str(model.get("id", "cloud")), str(model.get("name", "cloud")), len(payload_msgs), 0, blocked=True, mode=mode)
                 raise RuntimeError(f"私隱模式為「純本機」，已封鎖網上模型「{model.get('name', 'cloud')}」。請改選本機模型，或到 設定 › 私隱與安全 切換模式。")
@@ -771,7 +974,12 @@ class ModelManager:
                 payload_msgs, redactions = redact_messages(payload_msgs)
             log_cloud_call(str(model.get("id", "cloud")), str(model.get("name", "cloud")), len(payload_msgs), redactions, mode=mode)
             async for chunk in stream_cloud_provider(model["id"], payload_msgs, self._cfg):
-                yield {"type": "delta", "text": self.to_traditional_hk(chunk)}
+                out_piece = stream_conv.feed(chunk)
+                if out_piece:
+                    yield {"type": "delta", "text": out_piece}
+            tail = stream_conv.flush()
+            if tail:
+                yield {"type": "delta", "text": tail}
             yield {"type": "meta", "model_name": model.get("name"), "raw_text": "", "dom_visuals": []}
             return
 
@@ -799,7 +1007,12 @@ class ModelManager:
                         obj = json.loads(payload)
                         delta = ((obj.get("choices") or [{}])[0].get("delta") or {}).get("content")
                         if delta:
-                            yield {"type": "delta", "text": self.to_traditional_hk(str(delta))}
+                            out_piece = stream_conv.feed(str(delta))
+                            if out_piece:
+                                yield {"type": "delta", "text": out_piece}
                     except Exception:
                         continue
+        tail = stream_conv.flush()
+        if tail:
+            yield {"type": "delta", "text": tail}
         yield {"type": "meta", "model_name": model.get("name"), "raw_text": "", "dom_visuals": []}

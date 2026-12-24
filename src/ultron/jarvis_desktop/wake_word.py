@@ -129,13 +129,11 @@ class WakeWordPreFilter:
     """sherpa-onnx KeywordSpotter 輕量 KWS 預篩選（0 VRAM、CPU ~15ms）。"""
 
     def __init__(self, cfg: dict[str, Any] | None = None) -> None:
-        from ultron.jarvis_desktop.config import load_config, resolve_path
+        from ultron.jarvis_desktop.config import detect_default_models_dir, load_config, resolve_path
 
         self._cfg = cfg or load_config()
-        raw_dir = self._cfg.get("stt", {}).get(
-            "kws_model_dir",
-            "E:/AI-Models/speech/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01",
-        )
+        default_kws = detect_default_models_dir(self._cfg) / "speech" / "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
+        raw_dir = self._cfg.get("stt", {}).get("kws_model_dir", str(default_kws))
         self.model_dir = resolve_path(raw_dir)
         self._lock = __import__("threading").Lock()
         self._kws: Any = None

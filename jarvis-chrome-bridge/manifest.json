@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Jarvis Chrome Bridge (Gemini / Grok / Muse)",
+  "name": "MyJarvis Chrome Bridge (Gemini / Grok / Muse)",
   "version": "1.2.0",
-  "description": "Connect local Jarvis Desktop App to open Gemini, Grok, and Muse tabs or Chrome desktop PWA windows (no API key required).",
+  "description": "Connect the local MyJarvis desktop app to open Gemini, Grok, and Muse tabs or Chrome desktop PWA windows (no API key required).",
   "permissions": [
     "tabs",
     "alarms",

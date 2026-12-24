@@ -309,7 +309,7 @@ def apply_taskbar_branding(
     exe_path: str,
     ico_path: str,
     app_id: str = APP_USER_MODEL_ID,
-    display_name: str = "Jarvis Desktop",
+    display_name: str = "MyJarvis",
 ) -> int:
     """Set Ultron icon and AppUserModelID on the running Chrome --app window."""
     hwnds = find_app_browser_hwnds(profile_dir)

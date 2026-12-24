@@ -1,0 +1,7 @@
+# Protect MyJarvis branding, launcher, and installer files from upstream OpenUltron merges
+README.md merge=ours
+pyproject.toml merge=ours
+Start_MyJarvis.bat merge=ours
+scripts/build_exe.ps1 merge=ours
+scripts/installer/** merge=ours
+scripts/launcher/** merge=ours

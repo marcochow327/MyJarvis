@@ -9,9 +9,9 @@ def test_match_jarvis_command():
 
 
 def test_match_cantonese_wake_alias():
-    result = match_wake_word("麥開")
+    result = match_wake_word("開咪")
     assert result["matched"] is True
-    assert result["matched_token"] == "麥開"
+    assert result["matched_token"] == "開咪"
     assert result["command"] == ""
 
 

@@ -46,22 +46,6 @@ export function TopBar({
   isFullscreen,
   onToggleFullscreen,
 }: TopBarProps) {
-  const [nowTime, setNowTime] = useState(() => new Date());
-  useEffect(() => {
-    const id = window.setInterval(() => setNowTime(new Date()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
-
-  const clockTime = nowTime.toLocaleTimeString('zh-HK', {
-    hour12: false,
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
-  const clockDate = `${nowTime.getFullYear()}-${String(nowTime.getMonth() + 1).padStart(2, '0')}-${String(
-    nowTime.getDate(),
-  ).padStart(2, '0')} 週${['日', '一', '二', '三', '四', '五', '六'][nowTime.getDay()]}`;
-
   return (
     <header className="jarvis-chamfer jarvis-corner-ticks relative z-10 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 xl:grid xl:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
       <div className="flex flex-wrap items-center gap-2">
@@ -106,11 +90,7 @@ export function TopBar({
         </button>
       </div>
 
-      <div className="flex items-center justify-self-center gap-2 rounded-full border border-cyan-500/35 bg-slate-950/85 px-3.5 py-1 shadow-[0_0_12px_rgba(34,211,238,0.12)]">
-        <ClockIcon />
-        <span className="jarvis-font-mono text-lg font-bold tracking-wider text-cyan-200 tabular-nums">{clockTime}</span>
-        <span className="jarvis-font-mono hidden text-[11px] text-slate-400 xl:inline">{clockDate}</span>
-      </div>
+      <LiveClock />
 
       <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
         <div className="flex items-center gap-2 rounded-full border border-cyan-400/45 bg-slate-950/90 px-3 py-1 shadow-[0_0_14px_rgba(34,211,238,0.16)]">
@@ -210,6 +190,32 @@ export function TopBar({
         </button>
       </div>
     </header>
+  );
+}
+
+function LiveClock() {
+  const [nowTime, setNowTime] = useState(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTime(new Date()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const clockTime = nowTime.toLocaleTimeString('zh-HK', {
+    hour12: false,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+  const clockDate = `${nowTime.getFullYear()}-${String(nowTime.getMonth() + 1).padStart(2, '0')}-${String(
+    nowTime.getDate(),
+  ).padStart(2, '0')} 週${['日', '一', '二', '三', '四', '五', '六'][nowTime.getDay()]}`;
+
+  return (
+    <div className="flex items-center justify-self-center gap-2 rounded-full border border-cyan-500/35 bg-slate-950/85 px-3.5 py-1 shadow-[0_0_12px_rgba(34,211,238,0.12)]">
+      <ClockIcon />
+      <span className="jarvis-font-mono text-lg font-bold tracking-wider text-cyan-200 tabular-nums">{clockTime}</span>
+      <span className="jarvis-font-mono hidden text-[11px] text-slate-400 xl:inline">{clockDate}</span>
+    </div>
   );
 }
 

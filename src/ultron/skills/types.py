@@ -33,6 +33,11 @@ class SkillManifest:
     user_invocable: bool = True
     disable_model_invocation: bool = False
     markdown_content: str = ""  # loaded from SKILL.md
+    safety_level: str = "read_only"  # read_only | reversible | approval_gated
+    timeout_seconds: float = 60.0
+    offline_ready: bool = True
+    input_schema: Dict[str, Any] = field(default_factory=dict)
+    output_schema: Dict[str, Any] = field(default_factory=dict)
 
     def manifest_bytes(self) -> bytes:
         """Serialize the manifest (excluding signature) for signing/verification."""

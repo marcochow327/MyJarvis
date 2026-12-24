@@ -6,7 +6,13 @@ import socket
 from pathlib import Path
 from typing import Any
 
-from ultron.jarvis_desktop.config import PROJECT_ROOT, assert_not_forbidden_drive, load_config, load_state
+from ultron.jarvis_desktop.config import (
+    PROJECT_ROOT,
+    assert_not_forbidden_drive,
+    detect_default_models_dir,
+    load_config,
+    load_state,
+)
 from ultron.jarvis_desktop.model_manager import ModelManager
 from ultron.jarvis_desktop.stt_sensevoice import SenseVoiceSTT
 from ultron.jarvis_desktop.tts_cosyvoice import CosyVoiceTTSAdapter
@@ -82,7 +88,7 @@ def run_all_checks(
 
     # 2. SSD 路徑守衛
     try:
-        models_dir = assert_not_forbidden_drive(cfg.get("locmodel", {}).get("models_dir", "E:/AI-Models"), cfg)
+        models_dir = assert_not_forbidden_drive(detect_default_models_dir(cfg), cfg)
         add("SSD 下載路徑守衛", True, f"模型目錄位於 SSD：{models_dir}（已封鎖 D:）")
     except Exception as exc:
         add("SSD 下載路徑守衛", False, str(exc))

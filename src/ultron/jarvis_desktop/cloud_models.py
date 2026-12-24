@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import os
+import re
+import threading
 from pathlib import Path
 from typing import Any, AsyncIterator
 
@@ -11,6 +15,9 @@ from ultron.jarvis_desktop.config import load_state, save_state
 from ultron.jarvis_desktop.dpapi import PREFIX as DPAPI_PREFIX, protect_str, unprotect_str
 
 KEYS_PATH = Path.home() / ".openjarvis" / "cloud-keys.env"
+_KEYS_LOCK = threading.Lock()
+_KEYS_CACHE_SIG: tuple[int, int] | None = None
+_KEYS_CACHE_DATA: dict[str, str] = {}
 
 DEFAULT_CLOUD_PROVIDERS: list[dict[str, Any]] = [
     {
@@ -56,21 +63,37 @@ def _normalize_gemini_model(model: str) -> str:
 
 
 def _read_keys_file() -> dict[str, str]:
-    keys: dict[str, str] = {}
-    if not KEYS_PATH.is_file():
+    global _KEYS_CACHE_SIG, _KEYS_CACHE_DATA
+    with _KEYS_LOCK:
+        if not KEYS_PATH.is_file():
+            _KEYS_CACHE_SIG = None
+            _KEYS_CACHE_DATA = {}
+            return {}
+        st = KEYS_PATH.stat()
+        sig = (st.st_mtime_ns, st.st_size)
+        if _KEYS_CACHE_SIG == sig:
+            return dict(_KEYS_CACHE_DATA)
+        keys: dict[str, str] = {}
+        for line in KEYS_PATH.read_text(encoding="utf-8-sig").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                keys[k.strip()] = unprotect_str(v.strip())
+        _KEYS_CACHE_SIG = sig
+        _KEYS_CACHE_DATA = dict(keys)
         return keys
-    for line in KEYS_PATH.read_text(encoding="utf-8-sig").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            k, v = line.split("=", 1)
-            keys[k.strip()] = unprotect_str(v.strip())
-    return keys
 
 
 def _write_keys_file(keys: dict[str, str]) -> None:
-    KEYS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    lines = [f"{k}={protect_str(v)}" for k, v in sorted(keys.items()) if v]
-    KEYS_PATH.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    global _KEYS_CACHE_SIG, _KEYS_CACHE_DATA
+    with _KEYS_LOCK:
+        KEYS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        lines = [f"{k}={protect_str(v)}" for k, v in sorted(keys.items()) if v]
+        tmp = KEYS_PATH.with_name(f"{KEYS_PATH.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        tmp.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+        os.replace(tmp, KEYS_PATH)
+        _KEYS_CACHE_SIG = None
+        _KEYS_CACHE_DATA = {}
 
 
 def get_api_key(env_name: str) -> str:
@@ -144,24 +167,46 @@ def save_cloud_provider(
     return list_cloud_providers(cfg)
 
 
-async def _chat_gemini_interactions(
-    key: str,
+def _to_gemini_parts(content: Any) -> list[dict[str, Any]]:
+    if isinstance(content, str):
+        s = content.strip()
+        return [{"type": "text", "text": s}] if s else []
+    if isinstance(content, list):
+        parts: list[dict[str, Any]] = []
+        for item in content:
+            if not isinstance(item, dict):
+                continue
+            itype = item.get("type")
+            if itype == "text" and item.get("text"):
+                parts.append({"type": "text", "text": str(item["text"])})
+            elif itype == "image_url":
+                url = str((item.get("image_url") or {}).get("url", ""))
+                m = re.match(r"^data:(image/[a-zA-Z0-9.+-]+);base64,(.+)$", url, re.S)
+                if m:
+                    parts.append({"type": "image", "data": m.group(2), "mime_type": m.group(1)})
+        return parts
+    return []
+
+
+def _build_gemini_interactions_body(
     model: str,
     messages: list[dict[str, Any]],
-) -> str:
+    *,
+    stream: bool = False,
+) -> dict[str, Any]:
     sys_parts: list[str] = []
     step_list: list[dict[str, Any]] = []
     for m in messages:
         role = m.get("role", "user")
-        content = str(m.get("content", "")).strip()
-        if not content:
+        parts = _to_gemini_parts(m.get("content"))
+        if not parts:
             continue
         if role == "system":
-            sys_parts.append(content)
+            sys_parts.extend(p["text"] for p in parts if p.get("type") == "text")
         elif role == "assistant":
-            step_list.append({"type": "model_output", "content": [{"type": "text", "text": content}]})
+            step_list.append({"type": "model_output", "content": parts})
         else:
-            step_list.append({"type": "user_input", "content": [{"type": "text", "text": content}]})
+            step_list.append({"type": "user_input", "content": parts})
 
     body: dict[str, Any] = {
         "model": _normalize_gemini_model(model),
@@ -169,8 +214,19 @@ async def _chat_gemini_interactions(
         "generation_config": {"temperature": 0.4, "max_output_tokens": 1024},
         "store": False,
     }
+    if stream:
+        body["stream"] = True
     if sys_parts:
         body["system_instruction"] = "\n".join(sys_parts)
+    return body
+
+
+async def _chat_gemini_interactions(
+    key: str,
+    model: str,
+    messages: list[dict[str, Any]],
+) -> str:
+    body = _build_gemini_interactions_body(model, messages, stream=False)
 
     async with httpx.AsyncClient(timeout=60.0) as client:
         r = await client.post(
@@ -189,6 +245,57 @@ async def _chat_gemini_interactions(
                 if c.get("type") == "text" and c.get("text"):
                     texts.append(str(c["text"]))
     return "\n".join(texts).strip()
+
+
+async def _stream_gemini_interactions(
+    key: str,
+    model: str,
+    messages: list[dict[str, Any]],
+) -> AsyncIterator[str]:
+    body = _build_gemini_interactions_body(model, messages, stream=True)
+    headers = {
+        "x-goog-api-key": key,
+        "Content-Type": "application/json",
+        "Accept": "text/event-stream",
+    }
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        async with client.stream(
+            "POST",
+            "https://generativelanguage.googleapis.com/v1/interactions",
+            headers=headers,
+            json=body,
+        ) as r:
+            if r.status_code != 200:
+                err_bytes = await r.aread()
+                raise RuntimeError(
+                    f"Google Gemini API 回應失敗（HTTP {r.status_code}）：{err_bytes.decode('utf-8', 'ignore')[:300]}"
+                )
+            async for line in r.aiter_lines():
+                s = line.strip()
+                if not s.startswith("data:"):
+                    continue
+                payload = s[5:].strip()
+                if not payload or payload == "[DONE]":
+                    if payload == "[DONE]":
+                        break
+                    continue
+                try:
+                    obj = json.loads(payload)
+                except ValueError:
+                    continue
+                ev_type = obj.get("event_type", "")
+                if ev_type == "interaction.completed":
+                    break
+                if ev_type == "step.start":
+                    step = obj.get("step") or {}
+                    if step.get("type") == "model_output":
+                        for c in step.get("content") or []:
+                            if isinstance(c, dict) and c.get("type") == "text" and c.get("text"):
+                                yield str(c["text"])
+                elif ev_type in ("step.delta", "content.delta"):
+                    delta = obj.get("delta") or {}
+                    if delta.get("type") == "text" and delta.get("text"):
+                        yield str(delta["text"])
 
 
 async def chat_with_cloud_provider(
@@ -233,9 +340,8 @@ async def stream_cloud_provider(
         raise RuntimeError(f"尚未設定 {target['name']} 的 API Key，請於「設定 -> 網上模型」填入或改用 Chrome 橋接。")
 
     if provider_id == "cloud:gemini" or "generativelanguage.googleapis.com" in target.get("base_url", ""):
-        txt = await _chat_gemini_interactions(key, target["model"], messages)
-        if txt:
-            yield txt
+        async for chunk in _stream_gemini_interactions(key, target["model"], messages):
+            yield chunk
         return
 
     url = target["base_url"].rstrip("/") + "/chat/completions"

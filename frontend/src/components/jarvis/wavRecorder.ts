@@ -75,10 +75,63 @@ export interface AutoStopOptions {
   onAutoStop: (reason: 'silence' | 'no_speech' | 'max') => void;
 }
 
+async function attachPcmCapture(
+  ctx: AudioContext,
+  source: MediaStreamAudioSourceNode,
+  onChunk: (pcm: Float32Array, rms: number) => void,
+): Promise<() => void> {
+  if (typeof AudioWorkletNode !== 'undefined' && ctx.audioWorklet) {
+    try {
+      await ctx.audioWorklet.addModule('/jarvis-pcm-worklet.js');
+      const node = new AudioWorkletNode(ctx, 'jarvis-pcm-processor');
+      const mute = ctx.createGain();
+      mute.gain.value = 0;
+      node.port.onmessage = (e: MessageEvent<{ pcm: Float32Array; rms: number }>) => {
+        if (e.data?.pcm) {
+          onChunk(e.data.pcm, Number(e.data.rms || 0));
+        }
+      };
+      source.connect(node);
+      node.connect(mute);
+      mute.connect(ctx.destination);
+      return () => {
+        try {
+          node.port.onmessage = null;
+          node.disconnect();
+          mute.disconnect();
+        } catch {
+          // ignore
+        }
+      };
+    } catch {
+      // Fall back to ScriptProcessorNode if AudioWorklet is unavailable
+    }
+  }
+
+  const processor = ctx.createScriptProcessor(4096, 1, 1);
+  processor.onaudioprocess = (e) => {
+    const input = e.inputBuffer.getChannelData(0);
+    const copy = new Float32Array(input);
+    let sum = 0;
+    for (let i = 0; i < copy.length; i++) sum += copy[i] * copy[i];
+    const rms = Math.sqrt(sum / Math.max(1, copy.length));
+    onChunk(copy, rms);
+  };
+  source.connect(processor);
+  processor.connect(ctx.destination);
+  return () => {
+    try {
+      processor.disconnect();
+    } catch {
+      // ignore
+    }
+  };
+}
+
 export class WavRecorder {
   private ctx: AudioContext | null = null;
   private source: MediaStreamAudioSourceNode | null = null;
-  private processor: ScriptProcessorNode | null = null;
+  private detachCapture: (() => void) | null = null;
   private chunks: Float32Array[] = [];
   private stream: MediaStream | null = null;
   private sampleRate = 16000;
@@ -109,7 +162,6 @@ export class WavRecorder {
     this.ctx = new AudioContext();
     this.sampleRate = this.ctx.sampleRate;
     this.source = this.ctx.createMediaStreamSource(this.stream);
-    this.processor = this.ctx.createScriptProcessor(4096, 1, 1);
 
     const autoStop = opts?.autoStop;
     const startMs = performance.now();
@@ -117,12 +169,8 @@ export class WavRecorder {
     let lastVoiceMs = startMs;
     let fired = false;
 
-    this.processor.onaudioprocess = (e) => {
-      const input = e.inputBuffer.getChannelData(0);
-      this.chunks.push(new Float32Array(input));
-      let sum = 0;
-      for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
-      const rms = Math.sqrt(sum / Math.max(1, input.length));
+    this.detachCapture = await attachPcmCapture(this.ctx, this.source, (copy, rms) => {
+      this.chunks.push(copy);
       if (rms >= 0.008) this.hadVoiceSinceSnapshot = true;
       if (!autoStop || fired) return;
 
@@ -141,13 +189,11 @@ export class WavRecorder {
         fired = true;
         autoStop.onAutoStop('no_speech');
       }
-    };
-    this.source.connect(this.processor);
-    this.processor.connect(this.ctx.destination);
+    });
     return this.stream;
   }
 
-  snapshotWav(): Blob | null {
+  snapshotWav(maxWindowSec = 12): Blob | null {
     if (this.chunks.length <= this.lastSnapshotChunkCount || !this.hadVoiceSinceSnapshot) {
       return null;
     }
@@ -157,11 +203,22 @@ export class WavRecorder {
     }
     this.lastSnapshotChunkCount = this.chunks.length;
     this.hadVoiceSinceSnapshot = false;
-    return encodeFloat32ToWav(this.chunks, this.sampleRate);
+    const maxSamples = Math.round(this.sampleRate * maxWindowSec);
+    if (totalSamples <= maxSamples) {
+      return encodeFloat32ToWav(this.chunks, this.sampleRate);
+    }
+    const tail: Float32Array[] = [];
+    let collected = 0;
+    for (let i = this.chunks.length - 1; i >= 0 && collected < maxSamples; i--) {
+      tail.unshift(this.chunks[i]);
+      collected += this.chunks[i].length;
+    }
+    return encodeFloat32ToWav(tail, this.sampleRate);
   }
 
   stop(): Blob {
-    this.processor?.disconnect();
+    this.detachCapture?.();
+    this.detachCapture = null;
     this.source?.disconnect();
     this.stream?.getTracks().forEach((t) => t.stop());
     void this.ctx?.close();
@@ -172,7 +229,7 @@ export class WavRecorder {
 export class VoiceActivityMonitor {
   private ctx: AudioContext | null = null;
   private source: MediaStreamAudioSourceNode | null = null;
-  private processor: ScriptProcessorNode | null = null;
+  private detachCapture: (() => void) | null = null;
   private stream: MediaStream | null = null;
   private stopped = false;
 
@@ -206,15 +263,10 @@ export class VoiceActivityMonitor {
     }
     this.ctx = new AudioContext();
     this.source = this.ctx.createMediaStreamSource(this.stream);
-    this.processor = this.ctx.createScriptProcessor(4096, 1, 1);
     let voiceSince: number | null = null;
     let triggered = false;
-    this.processor.onaudioprocess = (e) => {
+    this.detachCapture = await attachPcmCapture(this.ctx, this.source, (_copy, rms) => {
       if (this.stopped || triggered) return;
-      const input = e.inputBuffer.getChannelData(0);
-      let sum = 0;
-      for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
-      const rms = Math.sqrt(sum / Math.max(1, input.length));
       const now = performance.now();
       if (rms >= threshold) {
         if (voiceSince === null) voiceSince = now;
@@ -225,22 +277,20 @@ export class VoiceActivityMonitor {
       } else {
         voiceSince = null;
       }
-    };
-    this.source.connect(this.processor);
-    this.processor.connect(this.ctx.destination);
+    });
   }
 
   stop(): void {
     this.stopped = true;
     try {
-      this.processor?.disconnect();
+      this.detachCapture?.();
+      this.detachCapture = null;
       this.source?.disconnect();
       this.stream?.getTracks().forEach((t) => t.stop());
       void this.ctx?.close();
     } catch {
       // ignore
     }
-    this.processor = null;
     this.source = null;
     this.stream = null;
     this.ctx = null;
@@ -250,7 +300,7 @@ export class VoiceActivityMonitor {
 export class WakeWordListener {
   private ctx: AudioContext | null = null;
   private source: MediaStreamAudioSourceNode | null = null;
-  private processor: ScriptProcessorNode | null = null;
+  private detachCapture: (() => void) | null = null;
   private stream: MediaStream | null = null;
   private stopped = false;
   private cooldownUntilMs = 0;
@@ -291,7 +341,6 @@ export class WakeWordListener {
     const sampleRate = this.ctx.sampleRate;
     const maxPreRollSamples = Math.round(sampleRate * 0.45);
     this.source = this.ctx.createMediaStreamSource(this.stream);
-    this.processor = this.ctx.createScriptProcessor(4096, 1, 1);
 
     let preRoll: Float32Array[] = [];
     let preRollSamples = 0;
@@ -302,14 +351,9 @@ export class WakeWordListener {
     let voicedMs = 0;
     let inFlight = false;
 
-    this.processor.onaudioprocess = (e) => {
+    this.detachCapture = await attachPcmCapture(this.ctx, this.source, (copy, rms) => {
       if (this.stopped) return;
-      const input = e.inputBuffer.getChannelData(0);
-      const copy = new Float32Array(input);
       const chunkMs = (copy.length / sampleRate) * 1000;
-      let sum = 0;
-      for (let i = 0; i < copy.length; i++) sum += copy[i] * copy[i];
-      const rms = Math.sqrt(sum / Math.max(1, copy.length));
       const now = performance.now();
 
       if (!inSpeech) {
@@ -348,23 +392,20 @@ export class WakeWordListener {
           });
         }
       }
-    };
-
-    this.source.connect(this.processor);
-    this.processor.connect(this.ctx.destination);
+    });
   }
 
   stop(): void {
     this.stopped = true;
     try {
-      this.processor?.disconnect();
+      this.detachCapture?.();
+      this.detachCapture = null;
       this.source?.disconnect();
       this.stream?.getTracks().forEach((t) => t.stop());
       void this.ctx?.close();
     } catch {
       // ignore
     }
-    this.processor = null;
     this.source = null;
     this.stream = null;
     this.ctx = null;

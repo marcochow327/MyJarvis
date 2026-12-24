@@ -122,7 +122,7 @@ export function EcosystemWorkspace({
 
         <section className="rounded-xl border border-sky-500/25 bg-slate-900/70 p-3">
           <h3 className="mb-2 flex items-center gap-2 font-semibold text-sky-200"><Smartphone className="h-4 w-4" />手機遙控</h3>
-          <p className="text-xs text-slate-300">{state.phone?.paired ? '本機已有配對；遠端使用須經 Tailscale 及配對金鑰驗證。' : '尚未配對手機。可在 Ultron 手機頁完成配對設定。'}</p>
+          <p className="text-xs text-slate-300">{state.phone?.paired ? '本機已有配對；遠端使用須經 Tailscale 及配對金鑰驗證。' : '尚未配對手機。可在 MyJarvis 手機頁完成配對設定。'}</p>
           <a href="/ultron" className="mt-2 inline-block text-xs text-sky-300 hover:text-sky-100">開啟手機連結設定</a>
         </section>
 

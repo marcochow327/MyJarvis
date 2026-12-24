@@ -122,3 +122,40 @@ def apply_local_only_env(cfg: dict[str, Any] | None = None) -> None:
     os.environ["ULTRON_PILOT_MODEL"] = "local-active-model"
     os.environ["ULTRON_CLOUD_MODEL"] = "local-active-model"
     os.environ["ULTRON_BRAIN_MODEL"] = "local-active-model"
+
+
+def get_user_display_name(cfg: dict[str, Any] | None = None) -> str:
+    """取得使用者顯示名稱（優先順序：state > config > ULTRON_CREATOR > 系統使用者名稱）。"""
+    cfg = cfg or load_config()
+    st_name = str(load_state(cfg).get("user_display_name", "")).strip()
+    if st_name:
+        return st_name
+    cfg_name = str(cfg.get("user", {}).get("display_name", "")).strip()
+    if cfg_name:
+        return cfg_name
+    env_name = os.environ.get("ULTRON_CREATOR", "").strip()
+    if env_name:
+        return env_name
+    sys_user = (os.environ.get("USERNAME") or os.environ.get("USER") or "").strip()
+    return sys_user or "用家"
+
+
+def detect_default_models_dir(cfg: dict[str, Any] | None = None) -> Path:
+    """偵測本機模型目錄（優先順序：config > JARVIS_MODELS_DIR > E:/AI-Models > ~/.openjarvis/models）。"""
+    cfg = cfg or load_config()
+    raw = str(cfg.get("locmodel", {}).get("models_dir", "")).strip()
+    if raw:
+        return resolve_path(raw)
+    env_dir = os.environ.get("JARVIS_MODELS_DIR", "").strip()
+    if env_dir:
+        return resolve_path(env_dir)
+    e_models = Path("E:/AI-Models")
+    if e_models.is_dir():
+        return e_models
+    return Path.home() / ".openjarvis" / "models"
+
+
+def default_locmodel_dir() -> Path:
+    local_app = os.environ.get("LOCALAPPDATA", "").strip()
+    base = Path(local_app) if local_app else (Path.home() / "AppData" / "Local")
+    return base / "LocModelData"

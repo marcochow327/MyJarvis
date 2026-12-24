@@ -9,6 +9,7 @@ export interface LocalModelItem {
   path?: string;
   provider?: string;
   bridge_online?: boolean;
+  supports_vision?: boolean;
   size_bytes: number;
   size_gb: number;
   status: 'running' | 'downloaded' | 'not_downloaded' | 'downloading' | 'error';
@@ -164,10 +165,35 @@ export interface ChatMessage {
   text: string;
   spoken_text?: string;
   visual?: HoloVisual | null;
+  images?: string[];
   model?: string;
   elapsed_ms?: number;
   plan_id?: string;
   route_reason?: string;
+}
+
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  message_count: number;
+  preview: string;
+}
+
+export interface KnowledgeSourceItem {
+  folder: string;
+  indexed_at: string;
+  file_count: number;
+  chunk_count: number;
+}
+
+export interface KnowledgeHitItem {
+  path: string;
+  folder: string;
+  chunk_index: number;
+  snippet: string;
+  score: number;
 }
 
 export type PrivacyMode = 'strict' | 'guarded' | 'standard';

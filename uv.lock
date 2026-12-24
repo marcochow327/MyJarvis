@@ -4656,7 +4656,7 @@ wheels = [
 ]
 
 [[package]]
-name = "openjarvis"
+name = "myjarvis"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },

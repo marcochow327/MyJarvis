@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -12,6 +14,7 @@ from ultron.jarvis_desktop.config import load_state, save_state
 
 VALID_MODES = ("strict", "guarded", "standard")
 CLOUD_LOG_PATH = Path.home() / ".openjarvis" / "cloud_calls.jsonl"
+_CLOUD_LOG_LOCK = threading.Lock()
 
 _PATTERNS: list[tuple[str, re.Pattern[str], bool]] = [
     ("PEM私鑰", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"), False),
@@ -46,7 +49,23 @@ def _luhn_ok(digits: str) -> bool:
     return total % 10 == 0
 
 
+def is_local_only(cfg: dict[str, Any] | None = None) -> bool:
+    """Return True when strict local-only mode is active via env, config, or state."""
+    env_flag = os.environ.get("OPENJARVIS_LOCAL_ONLY", "").strip().lower()
+    if env_flag in ("1", "true", "yes"):
+        return True
+    app_cfg = (cfg or {}).get("app", {})
+    if bool(app_cfg.get("local_only", False)) or bool(app_cfg.get("disable_cloud", False)):
+        return True
+    mode = str(load_state(cfg).get("privacy_mode", "guarded")).strip().lower()
+    return mode == "strict"
+
+
 def get_privacy_mode(cfg: dict[str, Any] | None = None) -> str:
+    env_flag = os.environ.get("OPENJARVIS_LOCAL_ONLY", "").strip().lower()
+    app_cfg = (cfg or {}).get("app", {})
+    if env_flag in ("1", "true", "yes") or bool(app_cfg.get("local_only", False)) or bool(app_cfg.get("disable_cloud", False)):
+        return "strict"
     mode = str(load_state(cfg).get("privacy_mode", "guarded")).strip().lower()
     return mode if mode in VALID_MODES else "guarded"
 
@@ -93,6 +112,16 @@ def redact_messages(msgs: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], i
             redacted, n = redact_text(c)
             item["content"] = redacted
             total += n
+        elif isinstance(c, list):
+            new_parts: list[Any] = []
+            for part in c:
+                if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str):
+                    redacted, n = redact_text(part["text"])
+                    new_parts.append({**part, "text": redacted})
+                    total += n
+                else:
+                    new_parts.append(part)
+            item["content"] = new_parts
         cleaned.append(item)
     return cleaned, total
 
@@ -117,15 +146,19 @@ def log_cloud_call(
         "mode": mode,
         "blocked": bool(blocked),
     }
-    with CLOUD_LOG_PATH.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    with _CLOUD_LOG_LOCK:
+        CLOUD_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with CLOUD_LOG_PATH.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
 def read_cloud_log(limit: int = 100) -> list[dict[str, Any]]:
-    if not CLOUD_LOG_PATH.is_file():
-        return []
+    with _CLOUD_LOG_LOCK:
+        if not CLOUD_LOG_PATH.is_file():
+            return []
+        raw_lines = CLOUD_LOG_PATH.read_text(encoding="utf-8", errors="ignore").splitlines()
     items: list[dict[str, Any]] = []
-    for ln in CLOUD_LOG_PATH.read_text(encoding="utf-8", errors="ignore").splitlines():
+    for ln in raw_lines:
         ln = ln.strip()
         if not ln:
             continue
@@ -139,8 +172,35 @@ def read_cloud_log(limit: int = 100) -> list[dict[str, Any]]:
 
 
 def clear_cloud_log() -> int:
-    if not CLOUD_LOG_PATH.is_file():
-        return 0
-    cnt = sum(1 for ln in CLOUD_LOG_PATH.read_text(encoding="utf-8", errors="ignore").splitlines() if ln.strip())
-    CLOUD_LOG_PATH.unlink()
-    return cnt
+    with _CLOUD_LOG_LOCK:
+        if not CLOUD_LOG_PATH.is_file():
+            return 0
+        cnt = sum(1 for ln in CLOUD_LOG_PATH.read_text(encoding="utf-8", errors="ignore").splitlines() if ln.strip())
+        CLOUD_LOG_PATH.unlink()
+        return cnt
+
+
+def prune_cloud_log(cutoff_str: str) -> int:
+    with _CLOUD_LOG_LOCK:
+        if not CLOUD_LOG_PATH.is_file():
+            return 0
+        kept: list[str] = []
+        pruned = 0
+        for ln in CLOUD_LOG_PATH.read_text(encoding="utf-8", errors="ignore").splitlines():
+            s = ln.strip()
+            if not s:
+                continue
+            try:
+                obj = json.loads(s)
+                ts = str(obj.get("ts", ""))
+                if ts and ts < cutoff_str:
+                    pruned += 1
+                    continue
+            except ValueError:
+                pass
+            kept.append(s)
+        if pruned > 0:
+            tmp = CLOUD_LOG_PATH.with_name(f"{CLOUD_LOG_PATH.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+            tmp.write_text("\n".join(kept) + ("\n" if kept else ""), encoding="utf-8")
+            os.replace(tmp, CLOUD_LOG_PATH)
+        return pruned

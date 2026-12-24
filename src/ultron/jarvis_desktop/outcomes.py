@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -14,6 +16,7 @@ from ultron.jarvis_desktop.config import load_config, resolve_path
 from ultron.jarvis_desktop.file_access import check_access
 
 DEFAULT_JOURNAL_DIR = Path.home() / ".openjarvis" / "journal"
+_PLAN_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 CATEGORY_MAP: dict[str, str] = {
     **{ext: "圖片" for ext in (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".svg")},
@@ -48,17 +51,24 @@ class OutcomeManager:
         self.journal_dir = Path(journal_dir) if journal_dir else DEFAULT_JOURNAL_DIR
         self.journal_dir.mkdir(parents=True, exist_ok=True)
         self._cfg = cfg or load_config()
+        self._lock = threading.RLock()
         self._plans: dict[str, dict[str, Any]] = {}
 
     def _plan_path(self, plan_id: str) -> Path:
+        if not _PLAN_ID_RE.fullmatch(plan_id or ""):
+            raise ValueError(f"無效的操作計劃 ID：{plan_id}")
         return self.journal_dir / f"{plan_id}.json"
 
     def _save_plan(self, plan: dict[str, Any]) -> None:
-        self._plans[plan["plan_id"]] = plan
-        self._plan_path(plan["plan_id"]).write_text(
-            json.dumps(plan, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        with self._lock:
+            self._plans[plan["plan_id"]] = plan
+            path = self._plan_path(plan["plan_id"])
+            tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+            tmp.write_text(
+                json.dumps(plan, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            os.replace(tmp, path)
 
     def get_plan(self, plan_id: str) -> dict[str, Any]:
         if plan_id in self._plans:

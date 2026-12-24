@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { FolderLock, Globe, Mic, Plus, RefreshCw, Settings, Trash2, Volume2 } from 'lucide-react';
 import { AutoRoutePanel } from './AutoRoutePanel';
 import { jarvisFetch } from './apiClient';
+import { KnowledgePanel } from './KnowledgePanel';
 import { MemoryPanel } from './MemoryPanel';
 import { PrivacyPanel } from './PrivacyPanel';
 import { ProtonVpnPanel } from './ProtonVpnPanel';
@@ -64,9 +65,12 @@ interface SettingsModalProps {
   onToggleWakeWord?: () => void;
   kwsStrictMode?: boolean;
   onToggleKwsStrictMode?: () => void;
+  knowledgeRagEnabled?: boolean;
+  onToggleKnowledgeRag?: () => void;
+  chromeBridgeDir?: string;
 }
 
-type TabId = 'audio' | 'cloud' | 'search' | 'folders' | 'privacy' | 'memory' | 'routines';
+type TabId = 'audio' | 'cloud' | 'search' | 'folders' | 'knowledge' | 'privacy' | 'memory' | 'routines';
 
 export function SettingsModal({
   open,
@@ -109,6 +113,9 @@ export function SettingsModal({
   onToggleWakeWord,
   kwsStrictMode = false,
   onToggleKwsStrictMode,
+  knowledgeRagEnabled = true,
+  onToggleKnowledgeRag,
+  chromeBridgeDir = '',
 }: SettingsModalProps) {
   const [tab, setTab] = useState<TabId>('audio');
   const [copiedPath, setCopiedPath] = useState(false);
@@ -235,6 +242,7 @@ export function SettingsModal({
     { id: 'cloud', label: '網上模型與省算力' },
     { id: 'search', label: '上網搜尋' },
     { id: 'folders', label: '本機資料夾權限' },
+    { id: 'knowledge', label: '本機知識庫' },
     { id: 'privacy', label: '私隱與安全' },
     { id: 'memory', label: '長期記憶' },
     { id: 'routines', label: '例行任務' },
@@ -573,7 +581,7 @@ export function SettingsModal({
                 </p>
                 <ol className="list-decimal space-y-1 pl-4 text-[11px] text-slate-400">
                   <li>在 Chrome 開啟 <code className="text-cyan-300">chrome://extensions</code>，開啟右上角「開發人員模式」。</li>
-                  <li>按「載入未封裝項目」，選擇：<code className="text-cyan-300">C:\Users\Marco\Documents\GitHub\OpenJarvis\jarvis-chrome-bridge</code></li>
+                  <li>按「載入未封裝項目」，選擇：<code className="text-cyan-300">{chromeBridgeDir || 'jarvis-chrome-bridge'}</code></li>
                   <li>打開或保持開啟你的 Gemini / Grok / Muse 桌面程式或分頁，然後於頂部模型下拉選擇對應項目即可。</li>
                 </ol>
                 <div className="flex flex-wrap gap-2 pt-1.5">
@@ -594,7 +602,7 @@ export function SettingsModal({
                   <button
                     type="button"
                     onClick={() => {
-                      void navigator.clipboard.writeText('C:\\Users\\Marco\\Documents\\GitHub\\OpenJarvis\\jarvis-chrome-bridge');
+                      void navigator.clipboard.writeText(chromeBridgeDir || 'jarvis-chrome-bridge');
                       setCopiedPath(true);
                       setTimeout(() => setCopiedPath(false), 2000);
                     }}
@@ -707,7 +715,7 @@ export function SettingsModal({
             <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/70 p-3.5">
               <div className="flex items-center gap-1.5 font-bold text-amber-300">
                 <FolderLock className="h-4 w-4" />
-                <span>本機資料夾讀寫權限（嚴格保護 MapBible 與系統目錄）</span>
+                <span>本機資料夾讀寫權限（保護敏感專案與系統目錄）</span>
               </div>
 
               <div className="space-y-1.5">
@@ -745,7 +753,7 @@ export function SettingsModal({
                   type="text"
                   value={newPath}
                   onChange={(e) => setNewPath(e.target.value)}
-                  placeholder="輸入資料夾路徑，例如 C:\Users\Marco\Documents\Notes"
+                  placeholder="輸入資料夾路徑，例如 D:\Notes"
                   className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-[11px] text-slate-100"
                 />
                 <select
@@ -773,6 +781,12 @@ export function SettingsModal({
             </div>
           )}
 
+          {tab === 'knowledge' && (
+            <KnowledgePanel
+              ragEnabled={knowledgeRagEnabled}
+              onToggleRag={() => onToggleKnowledgeRag?.()}
+            />
+          )}
           {tab === 'privacy' && <PrivacyPanel onModeChanged={onPrivacyChanged} />}
           {tab === 'memory' && <MemoryPanel />}
           {tab === 'routines' && <RoutinesPanel />}

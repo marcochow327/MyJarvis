@@ -1,5 +1,8 @@
 # Jarvis 桌面 App 純本機設定檔（全部路徑與端點皆由此設定，不寫死於程式碼）
 
+[user]
+display_name = ""
+
 [app]
 host = "127.0.0.1"
 port = 8000

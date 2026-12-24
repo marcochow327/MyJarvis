@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from pathlib import Path
@@ -41,7 +42,9 @@ def record(
             ]
         lines.append(json.dumps(entry, ensure_ascii=False))
         lines = lines[-200:]
-        PERF_LOG_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        tmp = PERF_LOG_PATH.with_name(f"{PERF_LOG_PATH.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        os.replace(tmp, PERF_LOG_PATH)
 
 
 def clear() -> None:

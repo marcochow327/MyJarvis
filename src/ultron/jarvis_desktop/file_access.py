@@ -1,18 +1,25 @@
-"""本機資料夾讀寫權限控制（read / write / deny），保護 MapBible 等其他專案與系統目錄。"""
+"""本機資料夾讀寫權限控制（read / write / deny），保護敏感專案與系統目錄。"""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
 
-from ultron.jarvis_desktop.config import load_state, resolve_path, save_state
+from ultron.jarvis_desktop.config import (
+    PROJECT_ROOT,
+    detect_default_models_dir,
+    load_state,
+    resolve_path,
+    save_state,
+)
 
-DEFAULT_FOLDER_RULES: list[dict[str, str]] = [
-    {"path": r"C:\Users\Marco\Documents\GitHub\OpenJarvis", "access": "read"},
-    {"path": r"E:\AI-Models", "access": "read"},
-    {"path": r"C:\Users\Marco\Documents\GitHub\MapBible", "access": "deny"},
-    {"path": r"C:\Windows", "access": "deny"},
-]
+
+def default_folder_rules(cfg: dict[str, Any] | None = None) -> list[dict[str, str]]:
+    return [
+        {"path": str(PROJECT_ROOT), "access": "read"},
+        {"path": str(detect_default_models_dir(cfg)), "access": "read"},
+        {"path": r"C:\Windows", "access": "deny"},
+    ]
 
 
 def list_folder_rules(cfg: dict[str, Any] | None = None) -> list[dict[str, str]]:
@@ -24,7 +31,7 @@ def list_folder_rules(cfg: dict[str, Any] | None = None) -> list[dict[str, str]]
             for r in rules
             if r.get("path")
         ]
-    return [dict(r) for r in DEFAULT_FOLDER_RULES]
+    return default_folder_rules(cfg)
 
 
 def save_folder_rules(rules: list[dict[str, str]], cfg: dict[str, Any] | None = None) -> list[dict[str, str]]:

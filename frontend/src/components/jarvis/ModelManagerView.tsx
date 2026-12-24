@@ -24,7 +24,7 @@ export function ModelManagerView({
         <div>
           <h2 className="text-base font-bold text-cyan-200">LocModel 與 Ollama 本機模型管理</h2>
           <p className="text-xs text-slate-400">
-            模型目錄：{modelsData?.models_dir ?? 'E:\\AI-Models'}（SSD） · 嚴格單模型載入以保護 RTX 3060 12GB VRAM
+            模型目錄：{modelsData?.models_dir ?? '本機模型目錄'}（SSD） · 嚴格單模型載入以保護 GPU VRAM
           </p>
         </div>
         {modelsData?.active_model && (
@@ -63,8 +63,11 @@ export function ModelManagerView({
                   <span className="truncate font-semibold text-slate-100">{m.name}</span>
                   <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">{m.source}</span>
                   <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-cyan-300">{m.size_gb} GB</span>
+                  {m.supports_vision && (
+                    <span className="rounded bg-violet-500/20 px-1.5 py-0.5 text-[10px] text-violet-300">視覺</span>
+                  )}
                 </div>
-                <div className="mt-1 truncate text-[11px] text-slate-400">{m.path || m.notes || '可下載至 E:\\AI-Models'}</div>
+                <div className="mt-1 truncate text-[11px] text-slate-400">{m.path || m.notes || '本機模型'}</div>
                 {m.status === 'downloading' && dl && (
                   <div className="mt-2 flex items-center gap-2">
                     <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-800">

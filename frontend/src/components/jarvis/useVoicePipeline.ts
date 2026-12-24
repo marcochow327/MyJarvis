@@ -56,6 +56,9 @@ export function useVoicePipeline(opts: UseVoicePipelineOpts) {
     clearPendingCancelPhrase();
   }, [clearPendingCancelPhrase]);
 
+  const optsRef = useRef(opts);
+  useEffect(() => { optsRef.current = opts; }, [opts]);
+
   const continuousRef = useRef(opts.continuousMode);
   const micOnRef = useRef(opts.micOn);
   const hasModalRef = useRef(opts.hasPendingModal);
@@ -75,9 +78,9 @@ export function useVoicePipeline(opts: UseVoicePipelineOpts) {
       activeAudioRef.current.pause();
       activeAudioRef.current = null;
     }
-    opts.audioController?.detachTtsAudio();
+    optsRef.current.audioController?.detachTtsAudio();
     setTtsPhase('idle');
-  }, [opts.audioController]);
+  }, []);
 
   const discardRecording = useCallback(() => {
     recordSessionRef.current += 1;
@@ -92,21 +95,21 @@ export function useVoicePipeline(opts: UseVoicePipelineOpts) {
 
   const cancelVoiceInput = useCallback(() => {
     discardRecording();
-    opts.onSetSubtitle('已取消收音');
-    opts.onSetHeardText('已取消收音');
-    opts.onSetPlannedText('待機中');
-    opts.onSetDoneText('已取消語音輸入，內容未送出');
-  }, [discardRecording, opts.onSetDoneText, opts.onSetHeardText, opts.onSetPlannedText, opts.onSetSubtitle]);
+    optsRef.current.onSetSubtitle('已取消收音');
+    optsRef.current.onSetHeardText('已取消收音');
+    optsRef.current.onSetPlannedText('待機中');
+    optsRef.current.onSetDoneText('已取消語音輸入，內容未送出');
+  }, [discardRecording]);
 
   const playOneBlob = useCallback(async (blob: Blob): Promise<void> => {
     const url = URL.createObjectURL(blob);
     const audio = new Audio(url);
     activeAudioRef.current = audio;
-    opts.audioController?.attachTtsAudio(audio);
+    optsRef.current.audioController?.attachTtsAudio(audio);
     setTtsPhase('playing');
     await new Promise<void>((resolve) => {
       const cleanup = () => {
-        opts.audioController?.detachTtsAudio();
+        optsRef.current.audioController?.detachTtsAudio();
         URL.revokeObjectURL(url);
         if (activeAudioRef.current === audio) activeAudioRef.current = null;
         resolve();
@@ -115,7 +118,7 @@ export function useVoicePipeline(opts: UseVoicePipelineOpts) {
       audio.onerror = cleanup;
       void audio.play().catch(cleanup);
     });
-  }, [opts.audioController]);
+  }, []);
 
   const fetchTtsBlob = useCallback(async (text: string): Promise<Blob | null> => {
     const r = await jarvisFetch('/api/jarvis/tts/speak', {
@@ -125,11 +128,11 @@ export function useVoicePipeline(opts: UseVoicePipelineOpts) {
     });
     if (!r.ok) {
       const err = await r.json().catch(() => ({}));
-      opts.onSetTtsStatus({ ready: false, mode: 'text_only', engine: err.engine || 'text_only', error: err.error || '文字模式' });
+      optsRef.current.onSetTtsStatus({ ready: false, mode: 'text_only', engine: err.engine || 'text_only', error: err.error || '文字模式' });
       return null;
     }
     return r.blob();
-  }, [opts]);
+  }, []);
 
   const drainQueue = useCallback(async () => {
     if (queueRunningRef.current) return;
@@ -195,11 +198,8 @@ export function useVoicePipeline(opts: UseVoicePipelineOpts) {
                 maxMs: 20000,
                 onAutoStop: (reason) => {
                   if (reason === 'no_speech') {
-                    try { recorderRef.current?.stop(); } catch { /* ignore */ }
-                    recorderRef.current = null;
-                    setRecording(false);
-                    setMicStream(null);
-                    opts.onSetDoneText('連續對話已暫停（冇聽到聲音）');
+                    discardRecording();
+                    optsRef.current.onSetDoneText('連續對話已暫停（冇聽到聲音）');
                   } else {
                     void handleStopTalkRef.current();
                   }
