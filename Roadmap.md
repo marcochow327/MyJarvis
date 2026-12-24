@@ -1,0 +1,230 @@
+# MyJarvis Offline Intelligence Roadmap
+
+## Goal
+
+Make MyJarvis increasingly capable without an internet connection: answer useful questions, solve bounded problems, create 3D assets, and use local tools reliably. Improve capability in measurable steps while keeping sensitive or irreversible actions under user control.
+
+The README documents an Ollama local fallback and the OpenJarvis agents, skills, memory, evaluations, and learning-loop framework. Build on those foundations. Antigravity agent quota can accelerate development, evaluation design, and draft-data generation, but the shipped offline experience must not depend on Antigravity or any cloud service.
+
+## Guiding principles
+
+- Build and test local tools and retrieval before fine-tuning a model.
+- Measure the current local model on representative tasks before choosing a replacement or training approach.
+- Use generated training examples only as candidates: validate, deduplicate, and review them before they enter a dataset.
+- Keep private conversations, credentials, and other sensitive data out of cloud prompts and training datasets.
+- Keep model training and inference local when offline behavior is the goal; confirm hardware capacity before selecting a model or training method.
+- Do not let an agent silently modify its own live model, permissions, or safety rules.
+
+## How Antigravity should execute this roadmap
+
+Treat each task below as a separate, reviewable work item. Complete tasks in dependency order; do not skip discovery or start model training just because an agent can generate code for it.
+
+For every task:
+
+1. Inspect the current implementation, tests, configuration, and worktree before editing. Confirm whether the capability already exists and identify the project's actual extension points.
+2. Report the files and approach you intend to change. Preserve unrelated user changes; do not overwrite or revert them.
+3. Make the smallest implementation that meets the acceptance criteria. Follow existing patterns and avoid new dependencies unless they are necessary and approved.
+4. Add focused tests for new behavior, run the narrowest relevant checks, and report exact commands and results.
+5. Do not access, print, or transmit secrets, private user data, or unreviewed conversation logs. Do not send source files or local data to a cloud model unless specifically approved.
+6. Do not download large model weights, start training, change the default model, or modify production permissions without explicit approval.
+7. If a prerequisite is missing or an acceptance check cannot be run, stop at that boundary and report the blocker rather than claiming completion.
+
+## Delivery sequence
+
+### Phase 0 — Discover and baseline
+
+#### OFF-00: Map existing offline capabilities
+
+**Objective:** Establish what MyJarvis already supports so later work extends rather than duplicates it.
+
+**Inspect:** The local-model provider and fallback path; agent/skill registration; memory and retrieval backends; evaluation and learning-loop code; privacy modes; action approvals; existing Blender or other 3D integrations; tests and developer commands. Verify README claims against code.
+
+**Deliver:** A concise inventory in the task report: relevant files and entry points, current offline request flow, available evaluation commands, local model configuration, and gaps. Record hardware/model facts only when read from the machine with user consent; otherwise mark them unknown.
+
+**Acceptance:** Every claimed capability is supported by a code/config reference or explicitly marked unverified. No source files are changed for this discovery task.
+
+#### OFF-01: Create a repeatable offline benchmark
+
+**Objective:** Measure the current local assistant before changing models or prompts.
+
+**Implementation steps:**
+
+1. Locate and reuse the existing evaluation framework. Add a separate benchmark only if no suitable facility exists.
+2. Define a versioned task set with at least 10 cases in each initial category: Cantonese/English factual questions, bounded multi-step reasoning, coding/problem solving, tool selection, and safety/refusal behavior.
+3. Store expected answers or objective scoring rules, category, language, and case provenance. Keep secrets and personal conversation data out.
+4. Add a runner that targets the configured local model and writes machine-readable results, including model identifier, pass/score, latency, errors, and resource measurements when safely available.
+5. Make network dependence visible. Tests should mock or block cloud-provider access; do not change the user's firewall or network settings.
+
+**Acceptance:** The same pinned model and benchmark can be run twice with comparable results; failures are distinguishable from incorrect answers; cloud fallback cannot silently satisfy a local-only run; benchmark cases and scoring are documented.
+
+**Dependency:** OFF-00.
+
+#### OFF-02: Capture the real deployment constraints
+
+**Objective:** Determine which local models and training methods could fit the target machine.
+
+**Implementation steps:**
+
+1. Identify existing system telemetry and model metadata before adding an inventory tool.
+2. Record CPU, system RAM, GPU, VRAM, free storage, OS, Ollama version, installed model identifiers, and model quantization when available.
+3. Make hardware collection explicit and read-only. Do not enumerate unrelated personal files.
+4. Compare the current default/fallback model with at least one viable local candidate using OFF-01; do not change the default as part of the comparison.
+
+**Acceptance:** The report states which facts were measured and which are unknown, includes benchmark results and resource use, and makes no model-size/training recommendation unsupported by those measurements.
+
+**Dependency:** OFF-00, OFF-01.
+
+### Phase 1 — Reliable offline skills and knowledge
+
+#### OFF-03: Add a safe local skill contract
+
+**Objective:** Make local skills callable and verifiable through existing agent infrastructure.
+
+**Implementation steps:**
+
+1. Use the existing skill/tool interface found in OFF-00; do not add a parallel registry.
+2. Define input/output schemas, timeout and cancellation behavior, error reporting, and whether a tool is read-only, reversible, or approval-gated.
+3. Add one small example skill and tests for valid input, invalid input, tool failure, and cancellation.
+4. Ensure local-only mode rejects or clearly reports attempts to use a remote provider.
+
+**Acceptance:** A skill can be invoked through the existing agent path, returns typed/structured results, and fails explicitly without a success-shaped fallback. Tests prove local-only routing does not call cloud providers.
+
+**Dependency:** OFF-00.
+
+#### OFF-04: Build a Blender 3D creation skill
+
+**Objective:** Let a user create and inspect simple 3D assets entirely on the local machine.
+
+**Implementation steps:**
+
+1. Detect whether Blender is installed and determine a supported invocation method; do not install it automatically.
+2. Have the model produce a constrained scene specification (for example, objects, transforms, materials, camera, and render settings), not unrestricted executable Python.
+3. Convert that specification with a trusted, reviewed local generator. Validate field types, ranges, object counts, output paths, and allowed operations.
+4. Start with a few deterministic templates (for example, a product turntable, simple room, and abstract object). Keep the first release bounded to primitives and basic materials.
+5. Run Blender in background mode with a timeout and cancellation. Restrict output to a dedicated user-selected or application-managed directory; never overwrite unrelated files.
+6. Validate process exit status and expected output files; return the render and project path only after they exist. Surface Blender errors and missing dependencies.
+7. Add tests for schema validation, path traversal/overwrite rejection, timeout, process failure, and a Blender smoke test when Blender is installed.
+
+**Acceptance:** A prompt can create a valid `.blend` and render from a structured scene specification without network access; invalid or unsafe specifications are rejected; missing Blender and render failures are reported clearly.
+
+**Dependency:** OFF-03, OFF-02.
+
+#### OFF-05: Add local document retrieval with citations
+
+**Objective:** Answer questions about user-approved local documents without sending their contents to a cloud service.
+
+**Implementation steps:**
+
+1. Inspect existing memory/retrieval backends and reuse them where appropriate.
+2. Define explicitly selected roots and supported file types; do not crawl the whole disk by default.
+3. Keep source paths and passage/chunk references so responses can cite the local source.
+4. Provide re-index, remove-source, and clear-index behavior; respect file permissions and avoid indexing secrets by default.
+5. Add tests for source attribution, stale/deleted files, unsupported files, and local-only behavior.
+
+**Acceptance:** Answers can be traced to indexed passages; deleting a source removes it from retrieval; no network model is called in local-only mode.
+
+**Dependency:** OFF-00, OFF-03.
+
+### Phase 2 — Curated data and model improvement
+
+#### OFF-06: Define dataset format and quality checks
+
+**Objective:** Create a clean, auditable format before generating training examples.
+
+**Implementation steps:**
+
+1. Define a versioned JSONL schema with stable ID, task category, language, input, expected output or verifier, source/provenance, license/permission status, review status, and train/validation/test split.
+2. Add validation for required fields, malformed records, duplicate IDs, near-duplicates, missing provenance, and train/test leakage.
+3. Add a policy that rejects secrets, personal data, unsafe executable payloads, and unlicensed sources.
+4. Keep benchmark test cases separate from training examples; do not use held-out evaluation answers for training.
+
+**Acceptance:** Invalid or unreviewed records cannot enter a training split; validation is deterministic and covered by tests; the data format and review process are documented.
+
+**Dependency:** OFF-01.
+
+#### OFF-07: Produce and review a small pilot dataset
+
+**Objective:** Create a narrowly scoped dataset for a measured benchmark weakness.
+
+**Implementation steps:**
+
+1. Choose one target behavior from OFF-01 results; do not attempt to train general intelligence or all capabilities at once.
+2. Use Antigravity/teacher-model output only as candidate drafts. Do not provide private user conversations, credentials, or repository content unless the owner approves the exact material and destination.
+3. Generate a small pilot set (initial target: 50–100 examples) tied to benchmark cases. Include hard negatives and recovery examples where relevant.
+4. Verify executable/code/scene examples with local tests or Blender; require human review for examples without an objective verifier.
+5. Run the OFF-06 validator and record rejected examples and reasons.
+
+**Acceptance:** Every included example has provenance and review status, passes the applicable verifier, has no test-set leakage, and can be traced to a target behavior. If this cannot be achieved, do not proceed to training.
+
+**Dependency:** OFF-01, OFF-06; OFF-04 for Blender examples.
+
+#### OFF-08: Run a controlled local fine-tuning experiment
+
+**Objective:** Test whether a small adapter improves one target skill over prompt/retrieval/tooling improvements.
+
+**Implementation steps:**
+
+1. First compare baseline, improved prompting, retrieval, and tool routing using OFF-01. Fine-tune only if a meaningful gap remains.
+2. Confirm model license, supported training format, hardware/VRAM needs, storage, and a recovery plan from OFF-02. Propose the exact model, method, and resource requirements for approval before downloading weights or training.
+3. Keep base model, adapter, dataset, configuration, and results versioned separately. Never overwrite the production model.
+4. Evaluate on held-out benchmark cases, including safety cases, and record latency and resource use.
+5. Propose adoption only if target-skill quality improves, safety does not regress, and the model fits the target machine. Keep rollback to the baseline model.
+
+**Acceptance:** A reproducible experiment report compares the baseline and tuned model on the same held-out set; no default model changes occur without explicit approval.
+
+**Dependency:** OFF-02, OFF-07.
+
+#### OFF-09: Evaluate preference optimization or reinforcement learning (optional)
+
+**Objective:** Explore optimization only where outcomes have reliable, objective rewards.
+
+**Implementation steps:**
+
+1. Begin with reviewed preference pairs and a supervised baseline; explain why simpler methods are insufficient before proposing RL.
+2. Define a reward from verifiable outcomes, such as tests passing, valid Blender output, or successful completion of a safe tool workflow.
+3. Test reward hacking and safety regressions. Do not use the model's self-reported success or unreviewed user satisfaction as the sole reward.
+4. Run in an isolated experiment with fixed datasets, seeds/configuration, resource limits, and a rollback path.
+
+**Acceptance:** The experiment improves held-out objective success without safety regressions and is reproducible. Otherwise mark RL as not justified and stop.
+
+**Dependency:** OFF-08; optional and approval-gated.
+
+### Phase 3 — Gradual autonomy
+
+#### OFF-10: Expand autonomy with explicit safety levels
+
+**Objective:** Allow MyJarvis to complete longer offline tasks without granting unrestricted access.
+
+**Implementation steps:**
+
+1. Start with planning and read-only tools, then add reversible actions with explicit limits.
+2. Require confirmation for destructive file operations, messages/posts, purchases, system changes, and untrusted code execution.
+3. Add per-task time, iteration, and resource budgets; cancellation; audit logging; and undo/recovery where feasible.
+4. Ensure the agent cannot grant itself permissions, disable approval gates, access unselected directories, or silently change models.
+5. Add tests for approval, denial, cancellation, timeout, partial failure, and recovery before enabling each new action class.
+
+**Acceptance:** Every action class has documented permissions and tests; high-impact actions remain approval-gated; users can stop the agent and inspect its action history.
+
+**Dependency:** OFF-03; later action classes depend on their specific skill tests.
+
+## Suggested first Antigravity task
+
+Start with **OFF-00 only**. Ask Antigravity to inspect the repository and produce a short report mapping the current local inference path, skill/tool registration, memory/retrieval, evaluation and learning-loop facilities, safety gates, and relevant tests. Require file and symbol references, distinguish verified facts from assumptions, and make no code or configuration changes. Review that report before assigning OFF-01.
+
+## Completion tracking
+
+Update this roadmap only when a task is actually implemented and verified. For each completed task, record its status, changed files, test commands/results, and any remaining limitations in the task report or pull request. Do not mark a milestone complete based solely on generated code or a successful cloud-agent response.
+
+### Completed Milestones (Verified)
+
+- **OFF-00 — Map existing offline capabilities**: Completed. Verified `src/ultron/jarvis_desktop/` (`model_manager.py`, `privacy.py`, `command_router.py`, `router.py`, `config.py`, `file_access.py`, `outcomes.py`, `telemetry_hub.py`, `check.py`), `src/ultron/skills/`, `src/ultron/tools/`, `src/ultron/connectors/store.py`, and `src/ultron/evals/`.
+- **OFF-01 — Repeatable offline benchmark**: Completed (`configs/benchmarks/offline_v1.json`, `src/ultron/jarvis_desktop/offline_benchmark.py`, `tests/jarvis_desktop/test_offline_benchmark.py`). 50 versioned cases (10 per category: `factual`, `reasoning`, `coding`, `tool_selection`, `safety_refusal`) with deterministic rule-based scoring and `LocalOnlyInferenceGuard`.
+- **OFF-02 — Capture real deployment constraints**: Completed (`src/ultron/jarvis_desktop/constraints.py`). Read-only inventory measured Windows 11, Python 3.13.17, 12C/24T CPU, 63.91 GB RAM, NVIDIA GeForce RTX 3060 (12288 MiB VRAM), C: (161.14 GB free) / E: (273.12 GB free), 5 LocModel GGUF models with quantization, Ollama CLI `0.40.22` (server disabled in config), and Blender `5.3.0`.
+- **OFF-03 — Safe local skill contract**: Completed (`src/ultron/tools/_stubs.py`, `src/ultron/skills/types.py`, `loader.py`, `executor.py`, `tool_adapter.py`, `manager.py`, `src/ultron/jarvis_desktop/skills_runtime.py`, `tests/jarvis_desktop/test_local_skills.py`). Added JSON-schema validation, `safety_level` (`read_only`, `reversible`, `approval_gated`), timeout/cancellation, `local_only` blocking, JSON-safe template rendering, and 5 new offline bundled skills in `src/ultron/skills/data/`.
+- **OFF-04 — Blender 3D creation skill**: Completed (`src/ultron/jarvis_desktop/blender_skill.py`, `src/ultron/jarvis_desktop/blender_runner_script.py`, `src/ultron/skills/data/blender-3d-create.toml`, `tests/jarvis_desktop/test_blender_skill.py`). Schema-validated scene specs, path traversal/forbidden-drive/overwrite rejection, timeout/cancellation, and verified headless Blender 5.3.0 `.blend` + `.png` smoke test.
+- **OFF-05 — Local document retrieval with citations**: Completed (`src/ultron/jarvis_desktop/local_docs.py`, `src/ultron/skills/data/local-doc-search.toml`, `tests/jarvis_desktop/test_local_docs.py`). Reuses `KnowledgeStore` (SQLite + FTS5) with CJK/Cantonese bigram tokenization, line-level citations, secret/binary exclusion, stale-file pruning, and `remove_source` / `clear_index`.
+- **Next (Approval-Gated)**: OFF-06+ (dataset curation, pilot dataset, local fine-tuning).
+
+## Suggested use of Antigravity agent quota
+
+Use cloud agent time for bounded development work: repository mapping, benchmark design, local skill implementation, test creation, and review of candidate examples. Treat cloud-generated answers as drafts, not ground truth. Keep final inference, retrieval, tools, and required model artifacts local so offline operation does not depend on agent quota, API availability, or network access.
