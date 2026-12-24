@@ -83,14 +83,7 @@ def run_all_checks(
             f"llama-server={listing['llama_server_exists']}，GGUF 數量={loc_count}",
         )
 
-    # 4. Ollama
-    if listing["ollama_ok"]:
-        ol_count = sum(1 for m in listing["models"] if m["source"] == "ollama")
-        add("Ollama 本機服務", True, f"連線正常，共有 {ol_count} 個 Ollama 模型")
-    else:
-        add("Ollama 本機服務", False, listing["ollama_error"] or "Ollama 未啟動")
-
-    # 5. 目前模型載入
+    # 4. 目前模型載入
     active = listing.get("active_model")
     if active:
         add("目前載入模型", True, f"運行中：{active['name']}（{active['source']}）")
