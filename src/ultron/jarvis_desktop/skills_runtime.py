@@ -1,0 +1,398 @@
+"""Unified local skill runtime for MyJarvis built on OpenUltron SkillManager."""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+import uuid
+from pathlib import Path
+from typing import Any
+
+from ultron.core.events import EventBus
+from ultron.core.registry import ToolRegistry
+from ultron.core.types import ToolResult
+from ultron.jarvis_desktop.config import PROJECT_ROOT, load_config
+from ultron.jarvis_desktop.constraints import collect_deployment_constraints, detect_blender
+from ultron.jarvis_desktop.dev_workspace import read_git_workspace
+from ultron.jarvis_desktop.file_access import list_folder_rules
+from ultron.jarvis_desktop.local_docs import LocalDocumentIndex, register_local_doc_tools
+from ultron.jarvis_desktop.privacy import is_local_only
+from ultron.skills.loader import get_bundled_skills_dir
+from ultron.skills.manager import SkillManager
+from ultron.tools._stubs import BaseTool, ToolExecutor, ToolSpec
+from ultron.tools.calculator import CalculatorTool
+from ultron.tools.file_read import FileReadTool
+from ultron.tools.think import ThinkTool
+
+# Ensure Blender tool is registered
+import ultron.jarvis_desktop.blender_skill  # noqa: F401
+
+_CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
+
+
+def _register_desktop_tools(
+    *,
+    cfg: dict[str, Any],
+    telemetry: Any = None,
+    models: Any = None,
+    outcomes: Any = None,
+) -> None:
+    if not ToolRegistry.contains("local_system_inspect"):
+
+        @ToolRegistry.register("local_system_inspect")
+        class LocalSystemInspectTool(BaseTool):
+            tool_id = "local_system_inspect"
+            is_local = True
+
+            @property
+            def spec(self) -> ToolSpec:
+                return ToolSpec(
+                    name="local_system_inspect",
+                    description="Inspect local CPU, RAM, GPU/VRAM, storage, models, and Blender availability (read-only).",
+                    parameters={
+                        "type": "object",
+                        "properties": {
+                            "mode": {
+                                "type": "string",
+                                "enum": ["summary", "constraints", "models", "blender"],
+                            }
+                        },
+                    },
+                    category="system",
+                    safety_level="read_only",
+                    strict_schema=True,
+                )
+
+            def execute(self, **params: Any) -> ToolResult:
+                mode = str(params.get("mode", "summary"))
+                if mode == "blender":
+                    data = detect_blender(cfg)
+                    text = (
+                        f"Blender 已安裝：{data['version']}（{data['executable']}）"
+                        if data.get("installed")
+                        else f"未偵測到 Blender：{data.get('error', '')}"
+                    )
+                    return ToolResult(
+                        tool_name="local_system_inspect",
+                        content=text,
+                        success=True,
+                        metadata={"structured": data},
+                    )
+                data = collect_deployment_constraints(
+                    cfg, telemetry=telemetry, models=models, probe_cli=True
+                )
+                if mode == "models":
+                    sub = {"locmodel": data["locmodel"], "ollama": data["ollama"]}
+                    text = f"本機 GGUF 模型：{len(sub['locmodel']['models'])} 個；Ollama 連線：{sub['ollama']['server_reachable']}"
+                    return ToolResult(
+                        tool_name="local_system_inspect",
+                        content=text,
+                        success=True,
+                        metadata={"structured": sub},
+                    )
+                gpu = data["gpu"]
+                text = (
+                    f"OS: {data['os']['system']} {data['os']['release']} | "
+                    f"RAM: {data['ram']['available_gb']}/{data['ram']['total_gb']} GB | "
+                    f"GPU: {gpu.get('gpu_name', 'N/A')} ({gpu.get('vram_used_mib', 0)}/{gpu.get('vram_total_mib', 0)} MiB) | "
+                    f"GGUF: {len(data['locmodel']['models'])} 個 | "
+                    f"Blender: {data['blender'].get('version') or '未安裝'}"
+                )
+                return ToolResult(
+                    tool_name="local_system_inspect",
+                    content=text,
+                    success=True,
+                    metadata={"structured": data},
+                )
+
+    if not ToolRegistry.contains("local_text_analyze"):
+
+        @ToolRegistry.register("local_text_analyze")
+        class LocalTextAnalyzeTool(BaseTool):
+            tool_id = "local_text_analyze"
+            is_local = True
+
+            @property
+            def spec(self) -> ToolSpec:
+                return ToolSpec(
+                    name="local_text_analyze",
+                    description="Analyze local text offline (line/word/CJK counts, headings, TODOs).",
+                    parameters={
+                        "type": "object",
+                        "properties": {"text": {"type": "string", "minLength": 1}},
+                        "required": ["text"],
+                    },
+                    category="text",
+                    safety_level="read_only",
+                    strict_schema=True,
+                )
+
+            def execute(self, **params: Any) -> ToolResult:
+                text = str(params.get("text", ""))
+                lines = text.splitlines()
+                words = re.findall(r"[A-Za-z0-9_]+", text)
+                cjk_chars = _CJK_CHAR_RE.findall(text)
+                headings = [ln.strip() for ln in lines if ln.lstrip().startswith("#")]
+                todos = [
+                    ln.strip()
+                    for ln in lines
+                    if re.search(r"\b(TODO|FIXME)\b|待辦", ln, re.I)
+                ]
+                lang = "zh-HK/CJK" if len(cjk_chars) >= len(words) else "en"
+                structured = {
+                    "language_hint": lang,
+                    "char_count": len(text),
+                    "line_count": len(lines),
+                    "word_count": len(words),
+                    "cjk_char_count": len(cjk_chars),
+                    "headings": headings[:20],
+                    "todos": todos[:20],
+                }
+                summary = (
+                    f"語言傾向：{lang}｜字數：{len(text)}｜行數：{len(lines)}｜"
+                    f"英文詞：{len(words)}｜中文字：{len(cjk_chars)}｜標題：{len(headings)}｜待辦：{len(todos)}"
+                )
+                return ToolResult(
+                    tool_name="local_text_analyze",
+                    content=summary,
+                    success=True,
+                    metadata={"structured": structured},
+                )
+
+    if not ToolRegistry.contains("local_workspace_status"):
+
+        @ToolRegistry.register("local_workspace_status")
+        class LocalWorkspaceStatusTool(BaseTool):
+            tool_id = "local_workspace_status"
+            is_local = True
+
+            @property
+            def spec(self) -> ToolSpec:
+                return ToolSpec(
+                    name="local_workspace_status",
+                    description="Read-only inspection of the local Git repository branch, changed files, and recent commits.",
+                    parameters={"type": "object", "properties": {}},
+                    category="workspace",
+                    safety_level="read_only",
+                    strict_schema=True,
+                )
+
+            def execute(self, **params: Any) -> ToolResult:
+                data = read_git_workspace(PROJECT_ROOT)
+                summary = (
+                    f"分支：{data['branch']}｜變更檔案：{len(data['changed'])} 個｜"
+                    f"最近提交：{data['recent_commits'][0] if data['recent_commits'] else '無'}"
+                )
+                return ToolResult(
+                    tool_name="local_workspace_status",
+                    content=summary,
+                    success=True,
+                    metadata={"structured": data},
+                )
+
+    if not ToolRegistry.contains("local_folder_organize_plan"):
+
+        @ToolRegistry.register("local_folder_organize_plan")
+        class LocalFolderOrganizePlanTool(BaseTool):
+            tool_id = "local_folder_organize_plan"
+            is_local = True
+
+            @property
+            def spec(self) -> ToolSpec:
+                return ToolSpec(
+                    name="local_folder_organize_plan",
+                    description="Build a reversible folder organization preview plan (requires user approval before execution).",
+                    parameters={
+                        "type": "object",
+                        "properties": {"folder": {"type": "string", "minLength": 1}},
+                        "required": ["folder"],
+                    },
+                    category="filesystem",
+                    safety_level="approval_gated",
+                    requires_confirmation=True,
+                    strict_schema=True,
+                )
+
+            def execute(self, **params: Any) -> ToolResult:
+                if outcomes is None:
+                    return ToolResult(
+                        tool_name="local_folder_organize_plan",
+                        content="OutcomeManager 未就緒。",
+                        success=False,
+                        metadata={"error_code": "unavailable"},
+                    )
+                plan = outcomes.build_organize_plan(params["folder"])
+                return ToolResult(
+                    tool_name="local_folder_organize_plan",
+                    content=f"已建立整理預覽「{plan['title']}」，共 {len(plan['steps'])} 步。",
+                    success=True,
+                    metadata={"structured": plan},
+                )
+
+
+class MyJarvisSkillRuntime:
+    """Connects OpenUltron SkillManager + ToolRegistry to MyJarvis desktop."""
+
+    def __init__(
+        self,
+        *,
+        cfg: dict[str, Any] | None = None,
+        telemetry: Any = None,
+        models: Any = None,
+        outcomes: Any = None,
+        local_docs: LocalDocumentIndex | None = None,
+    ) -> None:
+        self._cfg = cfg or load_config()
+        self._bus = EventBus(record_history=False)
+        self._local_docs = local_docs or LocalDocumentIndex(cfg=self._cfg)
+        self._jobs_lock = threading.Lock()
+        self._active_jobs: dict[str, threading.Event] = {}
+
+        register_local_doc_tools(self._local_docs)
+        _register_desktop_tools(
+            cfg=self._cfg,
+            telemetry=telemetry,
+            models=models,
+            outcomes=outcomes,
+        )
+
+        allowed_read_dirs = [
+            r["path"]
+            for r in list_folder_rules(self._cfg)
+            if r.get("access") in ("read", "write")
+        ]
+        tools: list[BaseTool] = [
+            CalculatorTool(),
+            ThinkTool(),
+            FileReadTool(allowed_dirs=allowed_read_dirs or [str(PROJECT_ROOT)]),
+        ]
+        for key in (
+            "local_system_inspect",
+            "local_text_analyze",
+            "local_workspace_status",
+            "local_folder_organize_plan",
+            "local_doc_index",
+            "local_doc_search",
+            "local_doc_manage",
+            "blender_scene_create",
+        ):
+            if ToolRegistry.contains(key):
+                tools.append(ToolRegistry.create(key))
+
+        self._tool_executor = ToolExecutor(
+            tools,
+            bus=self._bus,
+            local_only=is_local_only(self._cfg),
+        )
+        self._manager = SkillManager(
+            bus=self._bus,
+            local_only=is_local_only(self._cfg),
+        )
+        self._manager.set_tool_executor(self._tool_executor)
+
+        skill_dirs = [
+            Path.home() / ".openjarvis" / "skills",
+            get_bundled_skills_dir(),
+        ]
+        self._manager.discover(paths=skill_dirs)
+
+    def list_skills(self) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for m in self._manager.list_manifests():
+            out.append(
+                {
+                    "name": m.name,
+                    "description": m.description,
+                    "version": m.version,
+                    "safety_level": m.safety_level,
+                    "offline_ready": m.offline_ready,
+                    "timeout_seconds": m.timeout_seconds,
+                    "input_schema": m.input_schema,
+                    "tags": list(m.tags),
+                    "required_capabilities": list(m.required_capabilities),
+                }
+            )
+        return out
+
+    def run_skill(
+        self,
+        name: str,
+        inputs: dict[str, Any] | None = None,
+        *,
+        timeout_seconds: float | None = None,
+        local_only: bool | None = None,
+        approved: bool = False,
+        job_id: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            manifest = self._manager.resolve(name)
+        except KeyError:
+            return {
+                "ok": False,
+                "skill": name,
+                "error_code": "skill_not_found",
+                "error": f"找不到技能：{name}",
+            }
+
+        eff_local_only = is_local_only(self._cfg) if local_only is None else bool(local_only)
+        if manifest.safety_level == "approval_gated" and not approved:
+            return {
+                "ok": False,
+                "status": "confirm_required",
+                "skill": name,
+                "safety_level": manifest.safety_level,
+                "inputs": dict(inputs or {}),
+                "error_code": "approval_required",
+                "error": f"技能「{name}」屬於需要確認的操作，執行前必須由你批核。",
+            }
+
+        jid = job_id or uuid.uuid4().hex[:10]
+        cancel_ev = threading.Event()
+        with self._jobs_lock:
+            self._active_jobs[jid] = cancel_ev
+
+        try:
+            res = self._manager.execute(
+                name,
+                context=dict(inputs or {}),
+                timeout_seconds=timeout_seconds,
+                cancel_event=cancel_ev,
+                local_only=eff_local_only,
+            )
+        finally:
+            with self._jobs_lock:
+                self._active_jobs.pop(jid, None)
+
+        last_content = (
+            res.step_results[-1].content if res.step_results else ""
+        )
+        return {
+            "ok": res.success,
+            "job_id": jid,
+            "skill": name,
+            "safety_level": res.safety_level,
+            "local_only": eff_local_only,
+            "elapsed_ms": res.elapsed_ms,
+            "content": last_content if res.success else "",
+            "structured": res.structured_output,
+            "error_code": res.error_code,
+            "error": res.error_message,
+        }
+
+    def cancel_job(self, job_id: str) -> bool:
+        with self._jobs_lock:
+            ev = self._active_jobs.get(job_id)
+            if ev is None:
+                return False
+            ev.set()
+            return True
+
+    def cancel_all(self) -> int:
+        with self._jobs_lock:
+            for ev in self._active_jobs.values():
+                ev.set()
+            return len(self._active_jobs)
+
+
+__all__ = ["MyJarvisSkillRuntime"]

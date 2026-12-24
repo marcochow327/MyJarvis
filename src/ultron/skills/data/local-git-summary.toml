@@ -1,0 +1,14 @@
+[skill]
+name = "local-git-summary"
+description = "Inspect the local Git repository branch, changed files, and recent commits (read-only, offline)."
+version = "0.1.0"
+author = "myjarvis"
+safety_level = "read_only"
+timeout_seconds = 15.0
+offline_ready = true
+tags = ["offline", "git", "workspace"]
+
+[[skill.steps]]
+tool_name = "local_workspace_status"
+arguments_template = '{}'
+output_key = "git_status"

@@ -1,0 +1,25 @@
+[skill]
+name = "blender-3d-create"
+description = "Create a local 3D .blend scene and PNG render from a constrained, schema-validated specification."
+version = "0.1.0"
+author = "myjarvis"
+safety_level = "reversible"
+timeout_seconds = 120.0
+offline_ready = true
+tags = ["offline", "3d", "blender"]
+
+[skill.input_schema]
+type = "object"
+
+[skill.input_schema.properties.template]
+type = "string"
+enum = ["product_turntable", "simple_room", "abstract_sculpture", "custom"]
+
+[skill.input_schema.properties.scene_name]
+type = "string"
+minLength = 1
+
+[[skill.steps]]
+tool_name = "blender_scene_create"
+arguments_template = '{"template": "{template}", "scene_name": "{scene_name}"}'
+output_key = "blender_result"

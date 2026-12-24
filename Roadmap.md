@@ -207,6 +207,192 @@ For every task:
 
 **Dependency:** OFF-03; later action classes depend on their specific skill tests.
 
+### Phase 4 — 3D Engineer & Character `.glb` Pipeline
+
+#### 3DE-01: GLB export, inspection, and budget gate skill
+
+**Objective:** Export game-ready glTF 2.0 binary (`.glb`) assets from Blender 5.3 and run automated engineering QA offline.
+
+**Implementation steps:**
+
+1. Extend the trusted Blender runner (`OFF-04`) to support `.glb` export with normalized meters scale, applied transforms, Y-up convention, and optional Draco compression.
+2. Add `blender-glb-export` and `glb-inspect` skills (`read_only` / `reversible`) that report triangle count, mesh/node count, material/draw-call count, embedded texture dimensions, bone count, missing UVs, and bounding-box dimensions.
+3. Render a 4-angle turntable contact sheet (`front / side / back / 3/4`) for inspection in MyJarvis's Holo visual pane.
+4. Enforce configurable poly/texture budgets and return actionable errors when an asset exceeds limits.
+
+**Acceptance:** Produces a valid `.glb`, JSON QA report, and turntable preview PNG offline; rejects over-budget or malformed assets without overwriting source files.
+
+**Dependency:** OFF-04.
+
+#### 3DE-02: Modular character `.glb` and rig builder skill
+
+**Objective:** Generate rigged, animation-ready character `.glb` assets from a constrained declarative specification.
+
+**Implementation steps:**
+
+1. Define a schema-validated `CharacterSpec` (proportions, archetype/silhouette, modular armor/clothing parts, PBR color palette, humanoid/Mixamo-compatible bone naming, T-pose/A-pose).
+2. Add `character-glb-create` and `character-rig-validate` skills using a trusted Blender generator that builds modular character meshes, binds armature weights, normalizes weights, and packages starter clips (`idle`, `walk`, `run`, `jump`) into `.glb`.
+3. Verify round-trip integrity by re-importing the exported `.glb` in headless Blender to confirm skeleton, animations, and materials survived intact.
+
+**Acceptance:** Generates a rigged character `.glb` with zero unbound vertices or broken bone names, verified offline.
+
+**Dependency:** 3DE-01.
+
+#### 3DE-03: LOD generation, PBR baking, and collider skill
+
+**Objective:** Automate multi-LOD optimization, texture baking, and collision proxy generation for `.blend` / `.glb` assets.
+
+**Implementation steps:**
+
+1. Add `glb-lod-bake` (`reversible`) to generate `LOD0 / LOD1 / LOD2` decimation tiers and bake Normal / AO / Roughness maps.
+2. Check for non-manifold edges and UV overlap, and generate game collision proxies (box, capsule, or simplified convex hull).
+
+**Acceptance:** Emits a deterministic LOD bundle and mesh health report without modifying or overwriting source files.
+
+**Dependency:** 3DE-01.
+
+#### 3DE-04: Concept-to-3D reference and turnaround bridge
+
+**Objective:** Connect local AI concept-sheet generation (`MED-02`) to Blender reference-plane setup for 3D character modeling.
+
+**Implementation steps:**
+
+1. Add `character-sheet-to-blender` to generate orthographic front/side/back concept sheets via `Z-Image-Turbo` / `Qwen-Image-2.1` and configure calibrated reference image planes and scale cages in a starter `.blend` file.
+2. Keep any future local image-to-3D mesh generator (within 12 GB VRAM) optional and approval-gated for weight downloads, feeding raw meshes into `3DE-03`.
+
+**Acceptance:** Produces a calibrated `.blend` starter scene with aligned orthographic reference sheets offline.
+
+**Dependency:** 3DE-01, MED-02.
+
+### Phase 5 — Game Map Authoring & MapBible Integration
+
+> **Safety boundary:** Keep `C:\Users\Marco\Documents\GitHub\MapBible` set to `deny` by default in `file_access.py`. MyJarvis authors into an isolated staging directory (`~/.openjarvis/mapbible_exports/<job_id>/`) and promotes to MapBible only via `Plan → Approve → Undo`.
+
+#### MAP-01: MapBible schema and asset contract skill
+
+**Objective:** Validate generated maps and `.glb` assets against MapBible's exact coordinate, scale, and metadata rules.
+
+**Implementation steps:**
+
+1. Define a versioned, read-only contract describing MapBible's coordinate system, tile/chunk dimensions, biome/layer IDs, spawn/POI metadata schema, and `.glb` naming/pivot conventions.
+2. Add `mapbible-contract-validate` (`read_only`) to verify any staging map or character `.glb` bundle before export.
+
+**Acceptance:** Invalid coordinates, missing metadata, or mismatched pivots/scales are caught deterministically before touching MapBible.
+
+**Dependency:** 3DE-01.
+
+#### MAP-02: Declarative game map and level blockout skill
+
+**Objective:** Generate playable-scale game map `.glb`s, collision meshes, and `map_manifest.json` from a constrained `GameMapSpec`.
+
+**Implementation steps:**
+
+1. Define `GameMapSpec` (grid/chunk size, biome preset, terrain seed, zones/POIs, road/corridor splines, lighting mood, prop scatter rules, spawn/objective markers) with strict bounds on object counts and dimensions.
+2. Add `game-map-create` (`reversible`) to generate terrain, modular blockout structures, collision geometry, top-down minimap `.png`, eye-level preview renders, map `.glb`, and `map_manifest.json` in staging.
+
+**Acceptance:** Produces a valid map `.glb`, collision mesh, `map_manifest.json`, and minimap preview offline; rejects out-of-bounds specs.
+
+**Dependency:** MAP-01.
+
+#### MAP-03: Composable 3D engineer and MapBible skill sets
+
+**Objective:** Compose multi-step skills on `SkillManager` for biome kits, level audits, and character-in-map scale checks.
+
+**Implementation steps:**
+
+1. Add `mapbible-biome-kit` (generate seamless PBR textures via `MED-02` → pack maps → build themed Blender prop kit `.glb`s → run `glb-inspect`).
+2. Add `mapbible-level-audit` (check spawn-to-goal connectivity, slope/step-height walkability, collider coverage, draw-call/VRAM budget, and missing references).
+3. Add `character-in-map-scale-check` (load character `.glb` into map `.glb` in headless Blender and render eye-level + third-person verification shots).
+
+**Acceptance:** Each skill set runs end-to-end offline through `MyJarvisSkillRuntime` with structured QA output.
+
+**Dependency:** 3DE-02, MAP-02, MED-02.
+
+#### MAP-04: Approval-gated staging handoff to MapBible
+
+**Objective:** Safely promote validated staging bundles into a user-selected MapBible import directory with full rollback.
+
+**Implementation steps:**
+
+1. Reuse `OutcomeManager` (`Plan → Approve → Undo`) to preview destination paths, checksums, and file diffs before copying from staging.
+2. Require explicit user confirmation and preserve one-click undo.
+
+**Acceptance:** No file in MapBible is written or overwritten without explicit approval; undo cleanly restores prior state.
+
+**Dependency:** MAP-01, OFF-10.
+
+### Phase 6 — Local AI Image, Video & LoRA Studio (LocModel)
+
+> **Hardware baseline (`OFF-02`):** RTX 3060 (12 GB VRAM), 64 GB RAM, `E:\AI-Models\image\` SSD, LocModel `sd-cli.exe` / `sd-server.exe`. Never write models or LoRAs to `D:`.
+
+#### MED-01: Shared GPU / VRAM lease coordinator
+
+**Objective:** Prevent VRAM OOM on the 12 GB RTX 3060 when switching between local LLMs, TTS, media generation, and LoRA training.
+
+**Implementation steps:**
+
+1. Add a single-owner GPU lease manager in `src/ultron/jarvis_desktop/` that unloads active LLM/TTS workers (`ModelManager.unload_active_model()`, `_TTS.stop()`) and checks free VRAM via `TelemetryHub.query_gpu()` before launching heavy GPU jobs.
+2. Enforce timeouts, emergency-stop process termination, and peak-VRAM reporting.
+
+**Acceptance:** Switching between local LLM chat and local image/video/training jobs never double-allocates VRAM.
+
+**Dependency:** OFF-02, OFF-03.
+
+#### MED-02: Local AI image creation skill (LocModel `sd-cli` / `sd-server`)
+
+**Objective:** Generate concept art, character turnarounds, and seamless PBR textures offline using installed LocModel weights.
+
+**Implementation steps:**
+
+1. Add `local-image-create`, `local-texture-create`, and `local-lora-list` skills wrapping LocModel's CUDA `sd-cli.exe` / `sd-server.exe`.
+2. Target installed models on `E:\AI-Models\image\`: `z-image-turbo-Q8_0.gguf` (fast drafts/textures) and `qwen_image_2.1-Q4_K.gguf` (high-detail concept art), plus auto-discovered LoRAs in `E:\AI-Models\image\loras\`.
+3. Provide bounded presets (`concept_art`, `character_turnaround`, `seamless_pbr_texture`, `ui_icon`, `photo_realistic`), saving `.png` + prompt/seed metadata and displaying results in the Holo pane.
+
+**Acceptance:** Generates valid `.png` images and metadata offline via `sd-cli.exe` without network access or VRAM conflicts.
+
+**Dependency:** MED-01.
+
+#### MED-03: Local AI video creation skill (Wan 2.2 & MiniMax H3)
+
+**Objective:** Generate short AI videos and animate Blender renders offline using installed local video models.
+
+**Implementation steps:**
+
+1. Add `local-video-create` and `render-to-video-animate` skills targeting `Wan2.2-TI2V-5B-Q8_0.gguf` as the primary 12 GB VRAM workhorse, with optional `Wan2.2-I2V-A14B-Q3_K_M` (RAM offload to 64 GB RAM) and `minimax-h3-ref` profiles.
+2. Enforce bounded resolution/frame presets (e.g., `480p / 720p`, `25–81 frames`), progress reporting, timeout/cancellation, and `.mp4` + keyframe contact-sheet verification.
+
+**Acceptance:** Produces a valid `.mp4` and contact sheet offline with clean cancellation and VRAM cleanup.
+
+**Dependency:** MED-01, MED-02.
+
+#### MED-04: Local LoRA dataset preparation and auto-captioning skill
+
+**Objective:** Prepare and caption image/video LoRA training datasets from user-approved local folders entirely offline.
+
+**Implementation steps:**
+
+1. Add `lora-dataset-prepare` (`reversible`) respecting `file_access.py` and secret-file exclusions.
+2. Extract bounded video clips/keyframes with `ffmpeg`, deduplicate near-identical frames, and validate aspect-ratio buckets.
+3. Draft per-item `.txt` captions with trigger words using local multimodal VLMs already on `E:` (`Qwen3VL-8B-Instruct-Q4_K_M.gguf` or `gemma-4-12b-it-Q5_K_M.gguf`), emitting a human-reviewable `dataset_summary.json` and contact sheet.
+
+**Acceptance:** Produces a reviewed, secret-free dataset manifest offline; never crawls unselected directories.
+
+**Dependency:** MED-01, OFF-05.
+
+#### MED-05: Controlled local image and video LoRA training skill (approval-gated)
+
+**Objective:** Train custom image (`Z-Image-Turbo` / `Qwen-Image-2.1`) and video (`Wan 2.2 TI2V 5B`) LoRAs locally into `E:\AI-Models\image\loras\` with explicit approval and A/B verification.
+
+**Implementation steps:**
+
+1. Add `lora-train-plan` (`read_only`) to produce a preflight report (base model, rank/steps, estimated VRAM, `E:` SSD free space, output `.safetensors` path).
+2. Add `lora-train-run` (`approval_gated`) wrapping a dedicated trainer venv on `E:` (installed only after explicit approval, never on `D:`) using latent/text-encoder pre-caching and 64 GB RAM block-swap for `Wan 2.2 TI2V 5B`.
+3. Stream live step/loss telemetry, support emergency-stop checkpoint saving, and run a fixed-seed A/B comparison grid (base vs LoRA) before adoption.
+
+**Acceptance:** Training never starts without explicit approval, fits within 12 GB VRAM + 64 GB RAM, outputs a valid `.safetensors` LoRA on `E:`, and produces an A/B comparison grid.
+
+**Dependency:** MED-01, MED-04.
+
 ## Suggested first Antigravity task
 
 Start with **OFF-00 only**. Ask Antigravity to inspect the repository and produce a short report mapping the current local inference path, skill/tool registration, memory/retrieval, evaluation and learning-loop facilities, safety gates, and relevant tests. Require file and symbol references, distinguish verified facts from assumptions, and make no code or configuration changes. Review that report before assigning OFF-01.
@@ -214,6 +400,16 @@ Start with **OFF-00 only**. Ask Antigravity to inspect the repository and produc
 ## Completion tracking
 
 Update this roadmap only when a task is actually implemented and verified. For each completed task, record its status, changed files, test commands/results, and any remaining limitations in the task report or pull request. Do not mark a milestone complete based solely on generated code or a successful cloud-agent response.
+
+### Completed Milestones (Verified)
+
+- **OFF-00 — Map existing offline capabilities**: Completed. Verified `src/ultron/jarvis_desktop/` (`model_manager.py`, `privacy.py`, `command_router.py`, `router.py`, `config.py`, `file_access.py`, `outcomes.py`, `telemetry_hub.py`, `check.py`), `src/ultron/skills/`, `src/ultron/tools/`, `src/ultron/connectors/store.py`, and `src/ultron/evals/`.
+- **OFF-01 — Repeatable offline benchmark**: Completed (`configs/benchmarks/offline_v1.json`, `src/ultron/jarvis_desktop/offline_benchmark.py`, `tests/jarvis_desktop/test_offline_benchmark.py`). 50 versioned cases (10 per category: `factual`, `reasoning`, `coding`, `tool_selection`, `safety_refusal`) with deterministic rule-based scoring and `LocalOnlyInferenceGuard`.
+- **OFF-02 — Capture real deployment constraints**: Completed (`src/ultron/jarvis_desktop/constraints.py`). Read-only inventory measured Windows 11, Python 3.13.17, 12C/24T CPU, 63.91 GB RAM, NVIDIA GeForce RTX 3060 (12288 MiB VRAM), C: (161.14 GB free) / E: (273.12 GB free), 5 LocModel GGUF models with quantization, Ollama CLI `0.40.22` (server disabled in config), and Blender `5.3.0`.
+- **OFF-03 — Safe local skill contract**: Completed (`src/ultron/tools/_stubs.py`, `src/ultron/skills/types.py`, `loader.py`, `executor.py`, `tool_adapter.py`, `manager.py`, `src/ultron/jarvis_desktop/skills_runtime.py`, `tests/jarvis_desktop/test_local_skills.py`). Added JSON-schema validation, `safety_level` (`read_only`, `reversible`, `approval_gated`), timeout/cancellation, `local_only` blocking, JSON-safe template rendering, and 5 new offline bundled skills in `src/ultron/skills/data/`.
+- **OFF-04 — Blender 3D creation skill**: Completed (`src/ultron/jarvis_desktop/blender_skill.py`, `src/ultron/jarvis_desktop/blender_runner_script.py`, `src/ultron/skills/data/blender-3d-create.toml`, `tests/jarvis_desktop/test_blender_skill.py`). Schema-validated scene specs, path traversal/forbidden-drive/overwrite rejection, timeout/cancellation, and verified headless Blender 5.3.0 `.blend` + `.png` smoke test.
+- **OFF-05 — Local document retrieval with citations**: Completed (`src/ultron/jarvis_desktop/local_docs.py`, `src/ultron/skills/data/local-doc-search.toml`, `tests/jarvis_desktop/test_local_docs.py`). Reuses `KnowledgeStore` (SQLite + FTS5) with CJK/Cantonese bigram tokenization, line-level citations, secret/binary exclusion, stale-file pruning, and `remove_source` / `clear_index`.
+- **Next (Approval-Gated)**: `OFF-06+` (dataset curation & local LLM fine-tuning), **Phase 4** (`3DE-01`–`3DE-04` GLB/character pipeline), **Phase 5** (`MAP-01`–`MAP-04` game maps & MapBible), and **Phase 6** (`MED-01`–`MED-05` LocModel image/video/LoRA studio).
 
 ## Suggested use of Antigravity agent quota
 

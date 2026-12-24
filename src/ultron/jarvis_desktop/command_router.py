@@ -60,11 +60,15 @@ class CommandRouter:
         *,
         memory: Any = None,
         outcomes: Any = None,
+        skills: Any = None,
+        local_docs: Any = None,
         action_log_path: str | Path = DEFAULT_ACTION_LOG_PATH,
     ) -> None:
         self._cfg = cfg or load_config()
         self._memory = memory
         self._outcomes = outcomes
+        self._skills = skills
+        self._local_docs = local_docs
         self._pending: dict[str, dict[str, Any]] = {}
         self._action_log_path = Path(action_log_path)
         self._log: list[dict[str, Any]] = load_action_log(self._action_log_path)
@@ -286,6 +290,54 @@ class CommandRouter:
                 risk_reason="此動作屬於白名單以外的桌面操作，執行前必須由你確認。",
             )
 
+        # 6b. 本機技能明確呼叫 (/skill <name> [json_args]) 與自然語言快捷技能
+        if self._skills is not None:
+            m_skill = re.match(r"^/skill\s+([a-z0-9-]+)(?:\s+([\s\S]+))?$", q, re.I)
+            if m_skill:
+                sname = m_skill.group(1).strip().lower()
+                raw_args = (m_skill.group(2) or "").strip()
+                inputs: dict[str, Any] = {}
+                if raw_args:
+                    import json as _json
+
+                    try:
+                        parsed_args = _json.loads(raw_args)
+                        if isinstance(parsed_args, dict):
+                            inputs = parsed_args
+                    except ValueError:
+                        inputs = {"query": raw_args, "text": raw_args}
+                res = self._skills.run_skill(sname, inputs)
+                if res.get("status") == "confirm_required":
+                    return self._create_pending(
+                        kind="skill_confirm",
+                        title=f"技能確認：{sname}",
+                        will_do=f"將執行需要確認的本機技能「{sname}」：{inputs}",
+                        target=_json.dumps({"skill": sname, "inputs": inputs}, ensure_ascii=False),
+                        risk_reason=str(res.get("error", "此技能需要使用者確認。")),
+                    )
+                self._record({"kind": "skill", "title": f"技能 {sname}", "status": "done" if res.get("ok") else "error", "detail": str(res.get("content") or res.get("error") or "")[:160]})
+                reply = str(res.get("content") or res.get("error") or "技能執行完成。")
+                return {"kind": "whitelist", "reply": reply, "ui_event": None}
+
+            m_doc = re.match(r"^(?:搜尋本機文件|檢索本機文件|search local docs)\s*[：:，,\s]*(.+)$", q, re.I)
+            if m_doc:
+                res = self._skills.run_skill("local-doc-search", {"query": m_doc.group(1).strip(), "top_k": 5})
+                self._record({"kind": "skill", "title": "本機文件檢索", "status": "done" if res.get("ok") else "error", "detail": m_doc.group(1).strip()[:120]})
+                return {"kind": "whitelist", "reply": str(res.get("content") or res.get("error") or ""), "ui_event": None}
+
+            if any(k in low for k in ("系統規格", "硬件規格", "檢視硬件", "system constraints")):
+                res = self._skills.run_skill("local-system-inspect", {"mode": "summary"})
+                self._record({"kind": "skill", "title": "本機系統規格檢查", "status": "done" if res.get("ok") else "error", "detail": str(res.get("content") or "")[:120]})
+                return {"kind": "whitelist", "reply": str(res.get("content") or res.get("error") or ""), "ui_event": None}
+
+            if ("blender" in low or "3d 場景" in low or "3d場景" in low) and any(k in low for k in ("建立", "生成", "製作", "create", "render")):
+                tmpl = "simple_room" if any(k in low for k in ("房間", "room")) else (
+                    "abstract_sculpture" if any(k in low for k in ("抽象", "雕塑", "abstract")) else "product_turntable"
+                )
+                res = self._skills.run_skill("blender-3d-create", {"template": tmpl, "scene_name": "myjarvis_scene"})
+                self._record({"kind": "skill", "title": f"Blender 3D ({tmpl})", "status": "done" if res.get("ok") else "error", "detail": str(res.get("content") or res.get("error") or "")[:160]})
+                return {"kind": "whitelist", "reply": str(res.get("content") or res.get("error") or ""), "ui_event": None}
+
         # 7. 一般廣東話對話
         return {"kind": "chat"}
 
@@ -322,6 +374,23 @@ class CommandRouter:
             item["status"] = "cancelled"
             self._record({"kind": item["kind"], "title": item["title"], "status": "cancelled", "detail": "使用者取消，未執行"})
             return {"status": "cancelled", "reply": "明白，已經取消操作，唔會執行任何改動。"}
+
+        if item.get("kind") == "skill_confirm" and self._skills is not None:
+            import json as _json
+
+            item["status"] = "running"
+            try:
+                payload = _json.loads(item["target"])
+                res = self._skills.run_skill(payload["skill"], payload.get("inputs", {}), approved=True)
+                ok = bool(res.get("ok"))
+                item["status"] = "done" if ok else "error"
+                msg = str(res.get("content") or res.get("error") or "技能執行完成。")
+                self._record({"kind": "skill", "title": item["title"], "status": item["status"], "detail": msg[:160]})
+                return {"status": item["status"], "reply": msg}
+            except Exception as exc:
+                item["status"] = "error"
+                self._record({"kind": "skill", "title": item["title"], "status": "error", "detail": str(exc)})
+                return {"status": "error", "reply": f"技能執行失敗：{exc}"}
 
         if item.get("kind") == "uia_click":
             from ultron.jarvis_desktop import uia_tools
