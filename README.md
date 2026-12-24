@@ -1,6 +1,6 @@
 # MyJarvis — Jarvis 全息指揮艙桌面系統
 
-以 **OpenUltron** 為基底開發的 Windows 桌面 AI 助理系統，整合 **LocModel 本機模型**、**網上模型 API / Chrome 橋接**、**廣東話即時語音聽寫與多引擎朗讀**、**MediaPipe 手勢操控＋虛擬背景**及 **Three.js 3D 全息神經球介面**。堅持私隱優先、本機儲存記憶與設定，並刻意**不接入 Gmail 與日曆**。
+以 **MyJarvis** 架構開發的 Windows 桌面 AI 助理系統，整合 **LocModel 本機模型**、**網上模型 API / Chrome 橋接**、**廣東話即時語音聽寫與多引擎朗讀**、**MediaPipe 手勢操控＋虛擬背景**及 **Three.js 3D 全息神經球介面**。堅持私隱優先、本機儲存記憶與設定，並刻意**不接入 Gmail 與日曆**。
 
 > 📱 **Android 夥伴端（選用）**：如需於手機遙控或獨立使用，可參閱 [android/README.md](android/README.md)。
 
@@ -40,7 +40,7 @@
 
 ### 5. 桌面操控、記憶、排程與系統安全
 - **三段式私隱護欄**：支援「純本機（Strict）／雲端脫敏（Redact Secrets）／標準（Standard）」一鍵切換，送出雲端前自動遮罩 API Key、密碼與 Token，並保留本機雲端呼叫紀錄。
-- **安全執行邊界與操作還原**：白名單動作直接執行並記錄；非白名單動作透過 OpenUltron Pilot 彈窗確認後才執行；支援「多步驟預覽 → 單次批核 → 一鍵還原（Plan → Approve → Undo）」、本機資料夾讀寫權限管理及 Windows UI Automation 精準操控。
+- **安全執行邊界與操作還原**：白名單動作直接執行並記錄；非白名單動作透過 MyJarvis Pilot 彈窗確認後才執行；支援「多步驟預覽 → 單次批核 → 一鍵還原（Plan → Approve → Undo）」、本機資料夾讀寫權限管理及 Windows UI Automation 精準操控。
 - **跨對話記憶與排程**：本機 SQLite 儲存長期記憶；基於 `croniter` 支援排程每日廣東話簡報及資料夾新檔案監控。
 - **API 防護、DPAPI 與效能遙測**：
   - 本機 API 受 `Origin` ＋ `X-Jarvis-Token` CSRF 防護，雲端 API Key 以 **Windows DPAPI** 加密儲存，狀態檔採用線程鎖與原子寫入。
@@ -58,18 +58,18 @@
   ```
 - **手動完整重建（前端 UI 改動 + 重新編譯 `.exe`）**：
   ```powershell
-  cd C:\Users\Marco\Documents\GitHub\OpenJarvis\frontend
+  cd C:\Users\Marco\Documents\GitHub\MyJarvis\frontend
   npm run build
   ```
   > 自動執行 `tsc -b && vite build --bypass-lock && npm run build:exe`，自動停止並重啟運行中的 `MyJarvisTray.exe`，更新 `MyJarvis.exe` 與桌面捷徑 `MyJarvis.lnk`；已開啟的 App 視窗會於 2 秒內自動熱更新。
 - **只重新編譯 `.exe`（僅改動啟動器／系統匣／圖示）**：
   ```powershell
-  cd C:\Users\Marco\Documents\GitHub\OpenJarvis
+  cd C:\Users\Marco\Documents\GitHub\MyJarvis
   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_exe.ps1
   ```
 - **自動化測試與打包**：
   ```powershell
-  cd C:\Users\Marco\Documents\GitHub\OpenJarvis
+  cd C:\Users\Marco\Documents\GitHub\MyJarvis
 
   # 執行 Python unittest 與前端 Vitest
   .\scripts\run_tests.ps1
@@ -110,7 +110,7 @@
 | `Start_MyJarvis.bat` | 終端機備用啟動腳本（適合執行 `--check`） |
 | `configs/jarvis_desktop.toml` | Jarvis 桌面設定範本（路徑、模型、語音、手勢、白名單） |
 | `src/ultron/jarvis_desktop/` | Jarvis 桌面後端模組（模型、STT/TTS、KWS、安全防護、DPAPI、遙測、路由） |
-| `src/ultron/` | OpenUltron 核心引擎、Agent、記憶、排程、Pilot 與 FastAPI 伺服器 |
+| `src/ultron/` | MyJarvis 核心引擎、Agent、記憶、排程、Pilot 與 FastAPI 伺服器 |
 | `frontend/` | React + TypeScript + Three.js 全息指揮艙前端原始碼 |
 | `jarvis-chrome-bridge/` | Chrome 擴充功能（免 API Key 橋接 Gemini / Grok / Muse） |
 | `agent-hud/` | 系統資源與 Agent 狀態檔案（`agent-status.json`） |

@@ -77,14 +77,14 @@ def run_all_checks(
             "severity": "warning" if not ok and not required else ("error" if not ok else "ok"),
         })
 
-    # 1. OpenJarvis / OpenUltron 核心
+    # 1. MyJarvis 核心
     try:
         import ultron
         from ultron.server import app as _app, pilot_mode as _pilot
 
-        add("OpenJarvis / OpenUltron 核心", True, f"ultron 模組與 Pilot 就緒（{Path(ultron.__file__).parent}）")
+        add("MyJarvis 核心", True, f"ultron 模組與 Pilot 就緒（{Path(ultron.__file__).parent}）")
     except Exception as exc:
-        add("OpenJarvis / OpenUltron 核心", False, f"匯入失敗：{exc}")
+        add("MyJarvis 核心", False, f"匯入失敗：{exc}")
 
     # 2. SSD 路徑守衛
     try:

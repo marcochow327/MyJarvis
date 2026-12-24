@@ -215,6 +215,20 @@ Start with **OFF-00 only**. Ask Antigravity to inspect the repository and produc
 
 Update this roadmap only when a task is actually implemented and verified. For each completed task, record its status, changed files, test commands/results, and any remaining limitations in the task report or pull request. Do not mark a milestone complete based solely on generated code or a successful cloud-agent response.
 
+<<<<<<< Updated upstream
+=======
+### Completed Milestones (Verified)
+
+- **OFF-00 — Map existing offline capabilities**: Completed. Verified `src/ultron/jarvis_desktop/` (`model_manager.py`, `privacy.py`, `command_router.py`, `router.py`, `config.py`, `file_access.py`, `outcomes.py`, `telemetry_hub.py`, `check.py`), `src/ultron/skills/`, `src/ultron/tools/`, `src/ultron/connectors/store.py`, and `src/ultron/evals/`.
+- **OFF-01 — Repeatable offline benchmark**: Completed (`configs/benchmarks/offline_v1.json`, `src/ultron/jarvis_desktop/offline_benchmark.py`, `tests/jarvis_desktop/test_offline_benchmark.py`). 50 versioned cases (10 per category: `factual`, `reasoning`, `coding`, `tool_selection`, `safety_refusal`) with deterministic rule-based scoring and `LocalOnlyInferenceGuard`.
+- **OFF-02 — Capture real deployment constraints**: Completed (`src/ultron/jarvis_desktop/constraints.py`). Read-only inventory measured Windows 11, Python 3.13.17, 12C/24T CPU, 63.91 GB RAM, NVIDIA GeForce RTX 3060 (12288 MiB VRAM), C: (161.14 GB free) / E: (273.12 GB free), 5 LocModel GGUF models with quantization, Ollama CLI `0.40.22` (server disabled in config), and Blender `5.3.0`.
+- **OFF-03 — Safe local skill contract**: Completed (`src/ultron/tools/_stubs.py`, `src/ultron/skills/types.py`, `loader.py`, `executor.py`, `tool_adapter.py`, `manager.py`, `src/ultron/jarvis_desktop/skills_runtime.py`, `tests/jarvis_desktop/test_local_skills.py`). Added JSON-schema validation, `safety_level` (`read_only`, `reversible`, `approval_gated`), timeout/cancellation, `local_only` blocking, JSON-safe template rendering, and 5 new offline bundled skills in `src/ultron/skills/data/`.
+- **OFF-04 — Blender 3D creation skill**: Completed (`src/ultron/jarvis_desktop/blender_skill.py`, `src/ultron/jarvis_desktop/blender_runner_script.py`, `src/ultron/skills/data/blender-3d-create.toml`, `tests/jarvis_desktop/test_blender_skill.py`). Schema-validated scene specs, path traversal/forbidden-drive/overwrite rejection, timeout/cancellation, and verified headless Blender 5.3.0 `.blend` + `.png` smoke test.
+- **OFF-05 — Local document retrieval with citations**: Completed (`src/ultron/jarvis_desktop/local_docs.py`, `src/ultron/skills/data/local-doc-search.toml`, `tests/jarvis_desktop/test_local_docs.py`). Reuses `KnowledgeStore` (SQLite + FTS5) with CJK/Cantonese bigram tokenization, line-level citations, secret/binary exclusion, stale-file pruning, and `remove_source` / `clear_index`.
+- **OFF-06 — Dataset format and quality checks**: Completed (`src/ultron/jarvis_desktop/dataset_curator.py`, `src/ultron/skills/data/local-dataset-validate.toml`, `docs/dataset_format.md`, `tests/jarvis_desktop/test_dataset_curator.py`). Versioned JSONL schema (`1.0`), deterministic validation, train-split review/license gates, duplicate/near-duplicate detection, train/eval/benchmark leakage checks, and secret/PII/unsafe-payload rejection.
+- **Next (Approval-Gated)**: `OFF-07+` (pilot dataset & local LLM fine-tuning), **Phase 4** (`3DE-01`–`3DE-04` GLB/character pipeline), **Phase 5** (`MAP-01`–`MAP-04` game maps & MapBible), and **Phase 6** (`MED-01`–`MED-05` LocModel image/video/LoRA studio).
+
+>>>>>>> Stashed changes
 ## Suggested use of Antigravity agent quota
 
 Use cloud agent time for bounded development work: repository mapping, benchmark design, local skill implementation, test creation, and review of candidate examples. Treat cloud-generated answers as drafts, not ground truth. Keep final inference, retrieval, tools, and required model artifacts local so offline operation does not depend on agent quota, API availability, or network access.

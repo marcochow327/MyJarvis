@@ -63,7 +63,7 @@ allow_mandarin_fallback = false
 
 [commands.whitelist]
 folders = [
-  "C:/Users/Marco/Documents/GitHub/OpenJarvis",
+  "C:/Users/Marco/Documents/GitHub/MyJarvis",
   "E:/AI-Models",
 ]
 apps = [

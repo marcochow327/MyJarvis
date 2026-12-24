@@ -1,4 +1,4 @@
-export type WorkspaceId = 'holo' | 'agents' | 'models' | 'logs' | 'ecosystem';
+export type WorkspaceId = 'holo' | 'agents' | 'skills' | 'models' | 'logs' | 'ecosystem';
 export type JarvisVisualState = 'idle' | 'listening' | 'thinking' | 'answering' | 'error';
 
 export interface LocalModelItem {
@@ -246,4 +246,44 @@ export interface CloudCallLogItem {
   redactions: number;
   mode: string;
   blocked: boolean;
+}
+
+export interface SkillInputProperty {
+  type?: string;
+  description?: string;
+  enum?: string[];
+  default?: unknown;
+  minimum?: number;
+  maximum?: number;
+  minLength?: number;
+}
+
+export interface SkillManifestItem {
+  name: string;
+  description: string;
+  version: string;
+  safety_level: 'read_only' | 'reversible' | 'approval_gated' | string;
+  offline_ready: boolean;
+  timeout_seconds: number;
+  input_schema?: {
+    type?: string;
+    properties?: Record<string, SkillInputProperty>;
+    required?: string[];
+  };
+  tags: string[];
+  required_capabilities: string[];
+}
+
+export interface SkillRunResponse {
+  ok: boolean;
+  status?: string;
+  job_id?: string;
+  skill: string;
+  safety_level?: string;
+  local_only?: boolean;
+  elapsed_ms?: number;
+  content?: string;
+  structured?: unknown;
+  error_code?: string;
+  error?: string;
 }

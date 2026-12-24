@@ -13,6 +13,7 @@ import {
   Plus,
   Radar,
   Send,
+  Sparkles,
   Square,
   Trash2,
   Volume2,
@@ -38,9 +39,8 @@ import {
   PlanPreviewModal,
   SelfCheckModal,
 } from '../components/jarvis/Modals';
-import {
-  SettingsModal,
-} from '../components/jarvis/SettingsModal';
+import { SettingsModal } from '../components/jarvis/SettingsModal';
+import { SkillsWorkspace } from '../components/jarvis/SkillsWorkspace';
 import { ModelManagerView } from '../components/jarvis/ModelManagerView';
 import { useJarvisStore } from '../components/jarvis/stores/useJarvisStore';
 import { useJarvisPrefsStore } from '../components/jarvis/stores/useJarvisPrefsStore';
@@ -63,6 +63,7 @@ import { shouldAutoEnablePerformanceMode } from '../components/jarvis/resourcePo
 const WORKSPACES: { id: WorkspaceId; label: string; icon: LucideIcon }[] = [
   { id: 'holo', label: '全息指揮艙', icon: Radar },
   { id: 'agents', label: 'Agent 與系統監控', icon: Activity },
+  { id: 'skills', label: 'Agent / 技能呼叫', icon: Sparkles },
   { id: 'models', label: '本機模型管理', icon: Cpu },
   { id: 'logs', label: '指令與 Pilot 紀錄', icon: History },
   { id: 'ecosystem', label: '整合與程式碼', icon: Code2 },
@@ -993,9 +994,7 @@ export function JarvisWorkspacePage() {
           <div className="min-h-0 flex-1 overflow-y-auto">
             <SidebarTelemetryHUD
               metrics={metrics}
-              agents={agents}
               performanceMode={effectivePerfMode}
-              onOpenAgentsWorkspace={() => setWorkspace('agents')}
             />
           </div>
 
@@ -1063,6 +1062,12 @@ export function JarvisWorkspacePage() {
                 setPerformanceMode(true);
                 localStorage.setItem('jarvis_perf_mode', 'true');
               }}
+            />
+          )}
+          {workspace === 'skills' && (
+            <SkillsWorkspace
+              privacyMode={privacyMode}
+              onSendResultToChat={(summary) => void sendPrompt(summary)}
             />
           )}
           {workspace === 'models' && (

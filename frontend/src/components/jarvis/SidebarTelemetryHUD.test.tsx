@@ -11,14 +11,15 @@ describe('SidebarTelemetryHUD', () => {
       diskActive: 0, diskActiveText: '', networkSend: 0, networkReceive: 0,
       networkText: '', gpuText: '',
     };
-    const html = renderToStaticMarkup(<SidebarTelemetryHUD metrics={metrics} agents={[]} />);
+    const html = renderToStaticMarkup(<SidebarTelemetryHUD metrics={metrics} />);
     expect(html.match(/role="meter"/g)).toHaveLength(4);
     for (const pct of ['11%', '38%', '31%', '25%']) expect(html).toContain(pct);
     expect(html).not.toContain('LOAD TRACE');
+    expect(html).not.toContain('AGENT MATRIX');
   });
 
   it('does not present unavailable GPU data as zero percent', () => {
-    const html = renderToStaticMarkup(<SidebarTelemetryHUD metrics={null} agents={[]} />);
+    const html = renderToStaticMarkup(<SidebarTelemetryHUD metrics={null} />);
     expect(html).toContain('N/A');
     expect(html).not.toContain('0%');
   });

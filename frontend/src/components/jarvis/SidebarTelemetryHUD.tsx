@@ -1,10 +1,8 @@
-import type { AgentItem, TelemetryMetrics } from './types';
+import type { TelemetryMetrics } from './types';
 
 interface SidebarTelemetryHUDProps {
   metrics: TelemetryMetrics | null;
-  agents: AgentItem[];
   performanceMode?: boolean;
-  onOpenAgentsWorkspace?: () => void;
 }
 
 function MetricBar({ label, value, detail }: {
@@ -40,9 +38,7 @@ function MetricBar({ label, value, detail }: {
 
 export function SidebarTelemetryHUD({
   metrics,
-  agents,
   performanceMode = false,
-  onOpenAgentsWorkspace,
 }: SidebarTelemetryHUDProps) {
   const gpuAvailable = !!metrics && metrics.gpu_name !== '未偵測';
   const vramTotal = metrics?.vram_total_mib ?? 0;
@@ -56,7 +52,6 @@ export function SidebarTelemetryHUD({
     : vramWarn
       ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
       : 'border-cyan-500/35 bg-cyan-500/10 text-cyan-300';
-  const workingCount = agents.filter((a) => a.status === 'working').length;
 
   return (
     <div className="jarvis-telemetry jarvis-chamfer jarvis-corner-ticks flex flex-col gap-2 p-2.5">
@@ -75,25 +70,6 @@ export function SidebarTelemetryHUD({
         <MetricBar label="GPU" value={gpuAvailable ? metrics!.gpu : null} />
         <MetricBar label="VRAM ALLOC" value={vramPct} detail={vramPct === null ? undefined : `${vramUsed}/${vramTotal} MiB`} />
       </div>
-      <button
-        type="button"
-        onClick={onOpenAgentsWorkspace}
-        className="flex items-center justify-between rounded border border-cyan-500/20 bg-slate-950/75 px-2 py-1.5 text-[10px] hover:border-cyan-400/50"
-        title="點擊切換至 Agent 與系統監控"
-      >
-        <span className="jarvis-font-mono text-cyan-300">AGENT<span className="jarvis-meter-detail"> MATRIX</span></span>
-        <div className="flex items-center gap-1.5">
-          <div className="flex items-center gap-1">
-            {agents.slice(0, 6).map((a) => (
-              <span key={a.id} className={`h-1.5 w-1.5 rounded-full ${
-                a.status === 'working' ? 'bg-emerald-400'
-                  : a.status === 'waiting' ? 'bg-amber-400' : 'bg-cyan-500/50'
-              }`} />
-            ))}
-          </div>
-          <span className="jarvis-font-mono text-slate-200">{workingCount}/{agents.length}</span>
-        </div>
-      </button>
     </div>
   );
 }
