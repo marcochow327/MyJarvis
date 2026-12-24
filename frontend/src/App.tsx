@@ -9,6 +9,7 @@ import { AgentsPage } from './pages/AgentsPage';
 import { DataSourcesPage } from './pages/DataSourcesPage';
 import { LogsPage } from './pages/LogsPage';
 import { UltronPage } from './pages/UltronPage';
+import { JarvisWorkspacePage } from './pages/JarvisWorkspacePage';
 import { CommandPalette } from './components/CommandPalette';
 import { SetupScreen } from './components/SetupScreen';
 import { Toaster } from './components/ui/sonner';
@@ -20,6 +21,9 @@ import { track, hashId } from './lib/analytics';
 import { offerAnalyticsChoice } from './lib/analytics-invitation';
 
 export default function App() {
+  if (typeof window !== 'undefined' && window.location.pathname.startsWith('/jarvis')) {
+    return <JarvisWorkspacePage />;
+  }
   const [setupDone, setSetupDone] = useState(!isTauri());
   const handleSetupReady = useCallback(() => {
     setSetupDone(true);
@@ -204,6 +208,7 @@ export default function App() {
         </Route>
         {/* Full-screen, outside the sidebar layout. */}
         <Route path="ultron" element={<UltronPage />} />
+        <Route path="jarvis" element={<JarvisWorkspacePage />} />
       </Routes>
       <Toaster position="bottom-right" />
       {commandPaletteOpen && <CommandPalette />}

@@ -587,9 +587,20 @@ def _tools_off() -> set[str]:
     """Tools the user switched off in the HUD."""
     try:
         names = json.loads(_tools_off_file().read_text(encoding="utf-8"))
-        return {str(n) for n in names}
+        off = {str(n) for n in names}
     except (OSError, ValueError, TypeError):
-        return set()
+        off = set()
+    if os.environ.get("OPENJARVIS_LOCAL_ONLY") == "1":
+        off.update(
+            {
+                "check_email",
+                "draft_email",
+                "send_email",
+                "calendar_events",
+                "add_calendar_event",
+            }
+        )
+    return off
 
 
 def _switched_off(name: str) -> str:

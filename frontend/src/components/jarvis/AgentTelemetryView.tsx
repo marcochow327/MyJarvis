@@ -1,0 +1,82 @@
+import type { AgentItem, TelemetryMetrics } from './types';
+
+interface AgentTelemetryViewProps {
+  metrics: TelemetryMetrics | null;
+  agents: AgentItem[];
+  onCycleAgentStatus: (agent: AgentItem) => void;
+}
+
+const STATUS_STYLE: Record<string, { label: string; cls: string }> = {
+  working: { label: '執行中', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' },
+  waiting: { label: '等你確認', cls: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
+  done: { label: '已完成', cls: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40' },
+  idle: { label: '待機', cls: 'bg-slate-700/40 text-slate-300 border-slate-600' },
+};
+
+export function AgentTelemetryView({ metrics, agents, onCycleAgentStatus }: AgentTelemetryViewProps) {
+  const cards = [
+    { label: 'CPU 使用率', val: `${metrics?.cpu ?? 0}%`, sub: '本機處理器負載', pct: metrics?.cpu ?? 0, color: 'text-cyan-400 border-cyan-500/40' },
+    { label: 'RAM 記憶體', val: `${metrics?.ram ?? 0}%`, sub: metrics?.ramText ?? '--', pct: metrics?.ram ?? 0, color: 'text-fuchsia-400 border-fuchsia-500/40' },
+    {
+      label: 'GPU / VRAM',
+      val: `${metrics?.gpu ?? 0}%`,
+      sub: metrics?.gpuText ?? '偵測中...',
+      pct: metrics?.vram_total_mib ? Math.round(((metrics.vram_used_mib ?? 0) / metrics.vram_total_mib) * 100) : metrics?.gpu ?? 0,
+      color: 'text-emerald-400 border-emerald-500/40',
+    },
+    { label: 'SSD 磁碟與 I/O', val: `${metrics?.diskActive ?? 0}%`, sub: metrics?.diskActiveText ?? '--', pct: metrics?.diskActive ?? 0, color: 'text-amber-400 border-amber-500/40' },
+    { label: '本機網路介面', val: '離線安全', sub: metrics?.networkText ?? '--', pct: 100, color: 'text-sky-400 border-sky-500/40' },
+  ];
+
+  return (
+    <div className="flex h-full flex-col gap-4 overflow-y-auto rounded-xl border border-cyan-500/25 bg-slate-950/80 p-4">
+      <div>
+        <h2 className="text-base font-bold text-cyan-200">系統資源戰情監控（整合 agent-hud）</h2>
+        <p className="text-xs text-slate-400">即時監察 RTX 3060 12GB VRAM、RAM、SSD 與本機 Agent 任務狀態</p>
+      </div>
+
+      <div className="grid grid-cols-5 gap-3">
+        {cards.map((c) => (
+          <div key={c.label} className={`rounded-xl border bg-slate-900/80 p-3 ${c.color}`}>
+            <div className="text-xs font-semibold">{c.label}</div>
+            <div className="mt-1 text-xl font-bold text-white">{c.val}</div>
+            <div className="my-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <div className="h-full bg-current transition-all" style={{ width: `${Math.min(100, Math.max(0, c.pct))}%` }} />
+            </div>
+            <div className="truncate text-[11px] text-slate-400">{c.sub}</div>
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-1">
+        <h3 className="mb-2 text-sm font-semibold text-slate-200">Agent 任務狀態（來自 agent-hud/agent-status.json）</h3>
+        <div className="grid grid-cols-2 gap-3">
+          {agents.map((ag) => {
+            const st = STATUS_STYLE[ag.status] || STATUS_STYLE.idle;
+            return (
+              <div key={ag.id} className="flex flex-col gap-2 rounded-xl border border-slate-800 bg-slate-900/70 p-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-slate-100">{ag.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => onCycleAgentStatus(ag)}
+                    className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${st.cls}`}
+                  >
+                    {st.label}
+                  </button>
+                </div>
+                <div className="text-xs text-slate-300 line-clamp-2">{ag.task}</div>
+                <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-800">
+                    <div className="h-full bg-cyan-400" style={{ width: `${ag.progress}%` }} />
+                  </div>
+                  <span>{ag.progress}%</span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}

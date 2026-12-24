@@ -1,0 +1,135 @@
+"""Jarvis 桌面 App 逐項自檢（--check 模式與 /api/jarvis/check 共用）。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from ultron.jarvis_desktop.config import PROJECT_ROOT, assert_not_forbidden_drive, load_config, load_state
+from ultron.jarvis_desktop.model_manager import ModelManager
+from ultron.jarvis_desktop.stt_sensevoice import SenseVoiceSTT
+from ultron.jarvis_desktop.tts_cosyvoice import CosyVoiceTTSAdapter
+
+
+def _check_webcam() -> tuple[bool, str]:
+    try:
+        import cv2
+
+        cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)
+        ok = cap.isOpened()
+        if ok:
+            cap.release()
+            return True, "已偵測到本機 Webcam（裝置 0）"
+        return False, "無法開啟 Webcam 裝置 0（可能被其他程式佔用或未連接）"
+    except Exception as exc:
+        return False, f"Webcam 檢查失敗：{exc}"
+
+
+def _check_mic() -> tuple[bool, str]:
+    try:
+        import sounddevice as sd
+
+        devs = sd.query_devices()
+        inputs = [d["name"] for d in devs if d.get("max_input_channels", 0) > 0]
+        if inputs:
+            return True, f"偵測到 {len(inputs)} 個麥克風輸入裝置（預設：{inputs[0]}）"
+        return False, "未偵測到任何麥克風輸入裝置"
+    except Exception as exc:
+        return False, f"麥克風檢查失敗：{exc}"
+
+
+def run_all_checks(
+    cfg: dict[str, Any] | None = None,
+    *,
+    models: ModelManager | None = None,
+    stt: SenseVoiceSTT | None = None,
+    tts: CosyVoiceTTSAdapter | None = None,
+) -> dict[str, Any]:
+    cfg = cfg or load_config()
+    models = models or ModelManager(cfg)
+    stt = stt or SenseVoiceSTT(cfg)
+    tts = tts or CosyVoiceTTSAdapter(cfg)
+
+    results: list[dict[str, Any]] = []
+
+    def add(name: str, ok: bool, detail: str) -> None:
+        results.append({"name": name, "ok": ok, "detail": detail})
+
+    # 1. OpenJarvis / OpenUltron 核心
+    try:
+        import ultron
+        from ultron.server import app as _app, pilot_mode as _pilot
+
+        add("OpenJarvis / OpenUltron 核心", True, f"ultron 模組與 Pilot 就緒（{Path(ultron.__file__).parent}）")
+    except Exception as exc:
+        add("OpenJarvis / OpenUltron 核心", False, f"匯入失敗：{exc}")
+
+    # 2. SSD 路徑守衛
+    try:
+        models_dir = assert_not_forbidden_drive(cfg.get("locmodel", {}).get("models_dir", "E:/AI-Models"), cfg)
+        add("SSD 下載路徑守衛", True, f"模型目錄位於 SSD：{models_dir}（已封鎖 D:）")
+    except Exception as exc:
+        add("SSD 下載路徑守衛", False, str(exc))
+
+    # 3. LocModel 模型清單讀取
+    listing = models.list_models()
+    loc_count = sum(1 for m in listing["models"] if m["source"] == "locmodel")
+    if listing["llama_server_exists"] and loc_count > 0:
+        add("LocModel 模型清單與引擎", True, f"找到 {loc_count} 個 GGUF 模型，llama-server.exe 就緒")
+    else:
+        add(
+            "LocModel 模型清單與引擎",
+            False,
+            f"llama-server={listing['llama_server_exists']}，GGUF 數量={loc_count}",
+        )
+
+    # 4. Ollama
+    if listing["ollama_ok"]:
+        ol_count = sum(1 for m in listing["models"] if m["source"] == "ollama")
+        add("Ollama 本機服務", True, f"連線正常，共有 {ol_count} 個 Ollama 模型")
+    else:
+        add("Ollama 本機服務", False, listing["ollama_error"] or "Ollama 未啟動")
+
+    # 5. 目前模型載入
+    active = listing.get("active_model")
+    if active:
+        add("目前載入模型", True, f"運行中：{active['name']}（{active['source']}）")
+    else:
+        last_id = load_state(cfg).get("last_model_id", "")
+        hint = f"（上次記憶：{last_id}）" if last_id else ""
+        add("目前載入模型", False, f"尚未載入模型{hint}" + (f"；錯誤：{listing['last_error']}" if listing["last_error"] else ""))
+
+    # 6. SenseVoiceSmall 廣東話 STT
+    stt_st = stt.status()
+    add("SenseVoiceSmall 廣東話聽寫", bool(stt_st["ready"]), stt_st.get("error") or f"就緒（{stt_st['model_path']}）")
+
+    # 7. CosyVoice 廣東話 TTS
+    tts_st = tts.status()
+    add("CosyVoice 廣東話語音 (TTS)", bool(tts_st["ready"]), tts_st.get("error") or f"就緒（{tts_st.get('device', 'auto')}）")
+
+    # 8. Webcam
+    cam_ok, cam_msg = _check_webcam()
+    add("Webcam 鏡頭", cam_ok, cam_msg)
+
+    # 9. 麥克風
+    mic_ok, mic_msg = _check_mic()
+    add("麥克風輸入", mic_ok, mic_msg)
+
+    # 10. 離線前端靜態資源
+    static_dir = PROJECT_ROOT / "src" / "ultron" / "server" / "static"
+    dist_idx = static_dir / "index.html"
+    wasm_dir = static_dir / "mediapipe" / "wasm"
+    task_file = static_dir / "mediapipe" / "hand_landmarker.task"
+    if dist_idx.is_file() and wasm_dir.is_dir() and task_file.is_file():
+        add("離線前端與 MediaPipe 資源", True, "server/static 與本機 MediaPipe WASM/模型就緒")
+    else:
+        add(
+            "離線前端與 MediaPipe 資源",
+            False,
+            f"dist={dist_idx.is_file()}, wasm={wasm_dir.is_dir()}, hand_landmarker={task_file.is_file()}",
+        )
+
+    return {
+        "ok": all(r["ok"] for r in results),
+        "items": results,
+    }

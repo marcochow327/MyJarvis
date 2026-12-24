@@ -1,0 +1,609 @@
+"""LocModel + Ollama 本機模型管理（嚴格單模型 VRAM 保護、真實錯誤回報、SSD 下載確認與取消）。"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import socket
+import subprocess
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+import opencc
+import psutil
+
+from ultron.jarvis_desktop.config import (
+    assert_not_forbidden_drive,
+    load_config,
+    load_state,
+    resolve_path,
+    save_state,
+)
+
+_IMAGE_VIDEO_KEYWORDS = (
+    "wan2.",
+    "z-image",
+    "qwen-image",
+    "qwen_image",
+    "umt5",
+    "minimax_h3",
+    "qwen3vl_32b_minimax",
+)
+
+_CANTONESE_SYSTEM_PROMPT = (
+    "你係 Jarvis，Marco 嘅私人桌面 AI 助理，具備即時聯網搜尋與數據分析能力。"
+    "當系統提供網上搜尋摘要、網頁詳情或即時氣象遙測資料時，請直接根據該等最新資料作答，切勿自稱離線或無法上網。"
+    "請一律使用簡潔、自然地道嘅繁體中文（香港廣東話或香港書面語）回覆，絕對唔可以用簡體中文；"
+    "如有比較、統計或預報數據，請先用 2 至 3 句講重點，必要時再附簡潔 Markdown 表格，方便中央全息介面自動投影圖表。"
+)
+
+
+def _format_gb(size_bytes: int) -> float:
+    return round(size_bytes / (1024**3), 2)
+
+
+def _port_in_use(port: int, host: str = "127.0.0.1") -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=0.4):
+            return True
+    except OSError:
+        return False
+
+
+class ModelManager:
+    def __init__(self, cfg: dict[str, Any] | None = None) -> None:
+        self._cfg = cfg or load_config()
+        self._lock = threading.RLock()
+        self._converter = opencc.OpenCC("s2hk")
+        self._llama_proc: subprocess.Popen[str] | None = None
+        self._active_model: dict[str, Any] | None = None
+        self._last_error: str = ""
+        self._downloads: dict[str, dict[str, Any]] = {}
+        self._download_cancels: dict[str, asyncio.Event] = {}
+        self._download_tasks: dict[str, asyncio.Task[Any]] = {}
+        self._ollama_offline_until: float = 0.0
+        self._ollama_last_err: str = ""
+
+    def _locmodel_paths(self) -> tuple[Path, Path]:
+        loc = self._cfg.get("locmodel", {})
+        models_dir = resolve_path(loc.get("models_dir", "E:/AI-Models"))
+        settings_path = resolve_path(
+            loc.get("settings_path", "C:/Users/Marco/AppData/Local/LocModelData/settings.json")
+        )
+        if settings_path.is_file():
+            try:
+                data = json.loads(settings_path.read_text(encoding="utf-8"))
+                if data.get("models_dir"):
+                    models_dir = resolve_path(data["models_dir"])
+            except Exception:
+                pass
+
+        engine_json = resolve_path(
+            loc.get("engine_json_path", "C:/Users/Marco/AppData/Local/LocModelData/engines/engine.json")
+        )
+        server_exe = Path("C:/Users/Marco/AppData/Local/LocModelData/engines/b13569-cuda-12.4/llama-server.exe")
+        if engine_json.is_file():
+            try:
+                ed = json.loads(engine_json.read_text(encoding="utf-8"))
+                if ed.get("server_path"):
+                    server_exe = resolve_path(ed["server_path"])
+            except Exception:
+                pass
+        return models_dir, server_exe
+
+    def _ollama_url(self) -> str:
+        return str(self._cfg.get("ollama", {}).get("base_url", "http://127.0.0.1:11434")).rstrip("/")
+
+    def _scan_locmodel_ggufs(self, models_dir: Path) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        if not models_dir.is_dir():
+            return items
+        for p in sorted(models_dir.rglob("*.gguf")):
+            name_low = p.name.lower()
+            full_low = str(p).lower()
+            if name_low.startswith("mmproj") or "lora" in name_low:
+                continue
+            if any(k in full_low for k in _IMAGE_VIDEO_KEYWORDS):
+                continue
+            try:
+                size_b = p.stat().st_size
+            except OSError:
+                continue
+            if size_b < 50 * 1024 * 1024:
+                continue
+            mmproj = None
+            for cand in p.parent.glob("mmproj*.gguf"):
+                mmproj = str(cand)
+                break
+            rel = str(p.relative_to(models_dir)).replace("\\", "/")
+            model_id = f"locmodel:{rel}"
+            items.append(
+                {
+                    "id": model_id,
+                    "name": p.stem,
+                    "source": "locmodel",
+                    "format": "GGUF",
+                    "path": str(p),
+                    "mmproj_path": mmproj,
+                    "size_bytes": size_b,
+                    "size_gb": _format_gb(size_b),
+                    "status": "downloaded",
+                }
+            )
+        return items
+
+    def _query_ollama_models(self) -> tuple[list[dict[str, Any]], set[str], bool, str]:
+        if not self._cfg.get("ollama", {}).get("enabled", True):
+            return [], set(), False, "Ollama 已於設定檔停用"
+        if time.monotonic() < self._ollama_offline_until:
+            return [], set(), False, self._ollama_last_err
+        base = self._ollama_url()
+        running: set[str] = set()
+        items: list[dict[str, Any]] = []
+        try:
+            ps_r = httpx.get(f"{base}/api/ps", timeout=0.8)
+            if ps_r.status_code == 200:
+                for m in ps_r.json().get("models", []):
+                    if m.get("name"):
+                        running.add(m["name"])
+            tags_r = httpx.get(f"{base}/api/tags", timeout=0.8)
+            tags_r.raise_for_status()
+            for m in tags_r.json().get("models", []):
+                name = m.get("name", "")
+                if not name:
+                    continue
+                size_b = int(m.get("size", 0))
+                items.append(
+                    {
+                        "id": f"ollama:{name}",
+                        "name": name,
+                        "source": "ollama",
+                        "format": "Ollama",
+                        "path": "C:/Users/Marco/.ollama/models",
+                        "size_bytes": size_b,
+                        "size_gb": _format_gb(size_b),
+                        "status": "running" if name in running else "downloaded",
+                    }
+                )
+            self._ollama_offline_until = 0.0
+            self._ollama_last_err = ""
+            return items, running, True, ""
+        except Exception as exc:
+            self._ollama_offline_until = time.monotonic() + 15.0
+            self._ollama_last_err = f"Ollama 無法連線（{exc}）"
+            return [], set(), False, self._ollama_last_err
+
+    def list_models(self, web_bridge_status: dict[str, Any] | None = None) -> dict[str, Any]:
+        models_dir, server_exe = self._locmodel_paths()
+        loc_items = self._scan_locmodel_ggufs(models_dir)
+        ol_items, _, ol_ok, ol_err = self._query_ollama_models()
+
+        # 1. Chrome 網頁/桌面程式橋接模型（香港免 API Key）
+        wb_online = set((web_bridge_status or {}).get("providers_online") or [])
+        wb_items: list[dict[str, Any]] = [
+            {
+                "id": f"web-bridge:{key}",
+                "name": label,
+                "source": "web_bridge",
+                "provider": key,
+                "format": "Chrome 橋接",
+                "size_bytes": 0,
+                "size_gb": 0,
+                "status": "downloaded",
+                "bridge_online": key in wb_online,
+            }
+            for key, label in (
+                ("gemini", "Gemini (Chrome 桌面/分頁)"),
+                ("grok", "Grok (Chrome 桌面/分頁)"),
+                ("muse", "Muse (Chrome 桌面/分頁)"),
+            )
+        ]
+
+        # 2. API Key 網上模型（已啟用者）
+        from ultron.jarvis_desktop.cloud_models import list_cloud_providers
+
+        cloud_items: list[dict[str, Any]] = []
+        for cp in list_cloud_providers(self._cfg):
+            if cp.get("enabled") and cp.get("has_key"):
+                cloud_items.append(
+                    {
+                        "id": cp["id"],
+                        "name": f"{cp['name']} ({cp['model']})",
+                        "source": "cloud",
+                        "format": "Cloud API",
+                        "size_bytes": 0,
+                        "size_gb": 0,
+                        "status": "downloaded",
+                    }
+                )
+
+        all_models = wb_items + cloud_items + loc_items + ol_items
+        active_id = self._active_model["id"] if self._active_model else None
+        for m in all_models:
+            if active_id and m["id"] == active_id:
+                m["status"] = "running"
+
+        return {
+            "models": all_models,
+            "active_model": self._active_model,
+            "last_error": self._last_error,
+            "llama_server_exe": str(server_exe),
+            "llama_server_exists": server_exe.is_file(),
+            "models_dir": str(models_dir),
+            "ollama_ok": ol_ok,
+            "ollama_error": ol_err,
+            "last_model_id": load_state(self._cfg).get("last_model_id", ""),
+        }
+
+    def _free_vram_mib(self) -> int:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        try:
+            out = subprocess.check_output(
+                ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+                text=True,
+                timeout=2.0,
+                creationflags=flags,
+            ).strip()
+            return int(float(out.splitlines()[0].strip()))
+        except Exception:
+            return 0
+
+    def unload_active_model(self) -> None:
+        """徹底卸載目前本機 LLM（終止 llama-server 並清空 Ollama ps），確保不雙重佔用 VRAM。"""
+        with self._lock:
+            if self._llama_proc is not None:
+                if self._llama_proc.poll() is None:
+                    self._llama_proc.terminate()
+                    try:
+                        self._llama_proc.wait(timeout=6)
+                    except subprocess.TimeoutExpired:
+                        self._llama_proc.kill()
+                        self._llama_proc.wait(timeout=3)
+                self._llama_proc = None
+
+            # 保險起見，關閉同連接埠殘留的 llama-server.exe
+            port = int(self._cfg.get("locmodel", {}).get("llama_server_port", 8686))
+            for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+                try:
+                    if (proc.info.get("name") or "").lower() == "llama-server.exe":
+                        cmd = " ".join(proc.info.get("cmdline") or [])
+                        if str(port) in cmd:
+                            proc.terminate()
+                            proc.wait(timeout=5)
+                except Exception:
+                    pass
+
+            # 清空 Ollama 目前載入中的模型
+            if self._cfg.get("ollama", {}).get("enabled", True):
+                base = self._ollama_url()
+                try:
+                    ps_r = httpx.get(f"{base}/api/ps", timeout=2.0)
+                    if ps_r.status_code == 200:
+                        for m in ps_r.json().get("models", []):
+                            mname = m.get("name")
+                            if mname:
+                                httpx.post(
+                                    f"{base}/api/generate",
+                                    json={"model": mname, "keep_alive": 0},
+                                    timeout=8.0,
+                                )
+                except Exception:
+                    pass
+
+            self._active_model = None
+
+    def load_model(self, model_id: str) -> dict[str, Any]:
+        """卸載舊模型後載入指定模型；失敗時回報真實錯誤，不假裝成功亦不偷換模型。"""
+        with self._lock:
+            if self._active_model and self._active_model.get("id") == model_id:
+                src = self._active_model.get("source")
+                if src in ("web_bridge", "cloud") or (
+                    self._llama_proc is not None and self._llama_proc.poll() is None
+                ):
+                    return self._active_model
+            return self._load_model_unlocked(model_id)
+
+    def _load_model_unlocked(self, model_id: str) -> dict[str, Any]:
+        listing = self.list_models()
+        target = next((m for m in listing["models"] if m["id"] == model_id), None)
+        if not target:
+            self._last_error = f"找不到模型：{model_id}"
+            raise ValueError(self._last_error)
+        if target["status"] == "not_downloaded":
+            self._last_error = f"模型「{target['name']}」尚未下載，請先確認下載至 SSD。"
+            raise ValueError(self._last_error)
+
+        self.unload_active_model()
+        self._last_error = ""
+
+        if target["source"] in ("web_bridge", "cloud"):
+            self._active_model = {**target, "status": "running"}
+            save_state({"last_model_id": model_id}, self._cfg)
+            return self._active_model
+
+        if target["source"] == "ollama":
+            base = self._ollama_url()
+            try:
+                r = httpx.post(
+                    f"{base}/api/chat",
+                    json={
+                        "model": target["name"],
+                        "messages": [{"role": "user", "content": "hi"}],
+                        "stream": False,
+                        "options": {"num_predict": 1},
+                    },
+                    timeout=90.0,
+                )
+                if r.status_code != 200:
+                    raise RuntimeError(f"Ollama 載入失敗（HTTP {r.status_code}）：{r.text[:300]}")
+            except Exception as exc:
+                self._last_error = f"Ollama 載入「{target['name']}」失敗：{exc}"
+                self._active_model = None
+                raise RuntimeError(self._last_error) from exc
+
+            self._active_model = {
+                **target,
+                "status": "running",
+                "endpoint_url": f"{base}/v1/chat/completions",
+                "api_model": target["name"],
+            }
+            save_state({"last_model_id": model_id}, self._cfg)
+            return self._active_model
+
+        # LocModel llama-server.exe 載入
+        _, server_exe = self._locmodel_paths()
+        if not server_exe.is_file():
+            self._last_error = f"找不到 llama-server.exe：{server_exe}"
+            raise FileNotFoundError(self._last_error)
+
+        loc = self._cfg.get("locmodel", {})
+        port = int(loc.get("llama_server_port", 8686))
+        if _port_in_use(port):
+            self._last_error = f"本機連接埠 {port} 已被其他程式佔用，無法啟動 llama-server。"
+            raise RuntimeError(self._last_error)
+
+        free_mib = self._free_vram_mib()
+        ctx_size = int(loc.get("ctx_size", 4096))
+        cmd = [
+            str(server_exe),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "--model",
+            target["path"],
+            "-c",
+            str(ctx_size),
+            "-fa",
+            str(loc.get("flash_attn", "on")),
+            "-ctk",
+            str(loc.get("kv_cache_type", "q8_0")),
+            "-ctv",
+            str(loc.get("kv_cache_type", "q8_0")),
+            "--fit",
+            "on",
+            "--fit-target",
+            "512",
+        ]
+
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        self._llama_proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=flags,
+        )
+
+        deadline = time.monotonic() + 75.0
+        health_url = f"http://127.0.0.1:{port}/health"
+        while time.monotonic() < deadline:
+            if self._llama_proc.poll() is not None:
+                rc = self._llama_proc.returncode
+                stderr_txt = (self._llama_proc.stderr.read() if self._llama_proc.stderr else "").strip()
+                self._llama_proc = None
+                self._active_model = None
+                self._last_error = (
+                    f"llama-server 載入「{target['name']}」失敗（exit={rc}）：{stderr_txt[-500:]}"
+                    if stderr_txt
+                    else f"llama-server 載入「{target['name']}」異常結束（exit={rc}）"
+                )
+                raise RuntimeError(self._last_error)
+            try:
+                hr = httpx.get(health_url, timeout=1.5)
+                if hr.status_code == 200:
+                    self._active_model = {
+                        **target,
+                        "status": "running",
+                        "endpoint_url": f"http://127.0.0.1:{port}/v1/chat/completions",
+                        "api_model": target["name"],
+                        "free_vram_before_mib": free_mib,
+                    }
+                    save_state({"last_model_id": model_id}, self._cfg)
+                    return self._active_model
+            except Exception:
+                pass
+            time.sleep(0.5)
+
+        self.unload_active_model()
+        self._last_error = f"llama-server 載入「{target['name']}」逾時（75 秒未就緒）"
+        raise TimeoutError(self._last_error)
+
+    def get_download_preview(self, model_id: str) -> dict[str, Any]:
+        listing = self.list_models()
+        target = next((m for m in listing["models"] if m["id"] == model_id), None)
+        if not target or target["source"] != "catalog":
+            raise ValueError(f"找不到可下載模型：{model_id}")
+        models_dir, _ = self._locmodel_paths()
+        dest = assert_not_forbidden_drive(models_dir / target["target_subdir"] / target["filename"], self._cfg)
+        du = psutil.disk_usage(dest.drive + "\\")
+        return {
+            "id": model_id,
+            "name": target["name"],
+            "size_bytes": target["size_bytes"],
+            "size_gb": target["size_gb"],
+            "target_path": str(dest),
+            "drive": dest.drive,
+            "drive_free_gb": round(du.free / (1024**3), 2),
+            "is_ssd_safe": True,
+        }
+
+    async def start_download(self, model_id: str, on_progress: Any = None) -> dict[str, Any]:
+        preview = self.get_download_preview(model_id)
+        if model_id in self._download_tasks and not self._download_tasks[model_id].done():
+            return self._downloads[model_id]
+
+        listing = self.list_models()
+        target = next(m for m in listing["models"] if m["id"] == model_id)
+        dest = Path(preview["target_path"])
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        part_path = dest.with_suffix(dest.suffix + ".part")
+
+        cancel_ev = asyncio.Event()
+        self._download_cancels[model_id] = cancel_ev
+        self._downloads[model_id] = {
+            "id": model_id,
+            "name": target["name"],
+            "status": "downloading",
+            "downloaded_bytes": 0,
+            "total_bytes": target["size_bytes"],
+            "percent": 0.0,
+            "target_path": str(dest),
+            "error": "",
+        }
+
+        async def _run() -> None:
+            try:
+                async with httpx.AsyncClient(follow_redirects=True, timeout=None) as client:
+                    async with client.stream("GET", target["download_url"]) as resp:
+                        resp.raise_for_status()
+                        total = int(resp.headers.get("content-length") or target["size_bytes"] or 0)
+                        self._downloads[model_id]["total_bytes"] = total
+                        done = 0
+                        last_emit = 0.0
+                        with part_path.open("wb") as f:
+                            async for chunk in resp.aiter_bytes(chunk_size=1024 * 1024):
+                                if cancel_ev.is_set():
+                                    raise asyncio.CancelledError("使用者取消下載")
+                                f.write(chunk)
+                                done += len(chunk)
+                                pct = round((done / total) * 100, 1) if total > 0 else 0.0
+                                self._downloads[model_id].update(
+                                    downloaded_bytes=done,
+                                    percent=pct,
+                                )
+                                now = time.monotonic()
+                                if on_progress and (now - last_emit >= 0.4):
+                                    last_emit = now
+                                    on_progress(self._downloads[model_id])
+                part_path.replace(dest)
+                self._downloads[model_id]["status"] = "downloaded"
+                self._downloads[model_id]["percent"] = 100.0
+            except asyncio.CancelledError:
+                part_path.unlink(missing_ok=True)
+                self._downloads.pop(model_id, None)
+            except Exception as exc:
+                part_path.unlink(missing_ok=True)
+                self._downloads[model_id]["status"] = "error"
+                self._downloads[model_id]["error"] = str(exc)
+            finally:
+                if on_progress and model_id in self._downloads:
+                    on_progress(self._downloads[model_id])
+
+        self._download_tasks[model_id] = asyncio.create_task(_run())
+        return self._downloads[model_id]
+
+    def cancel_download(self, model_id: str) -> dict[str, Any]:
+        ev = self._download_cancels.get(model_id)
+        if ev:
+            ev.set()
+        task = self._download_tasks.get(model_id)
+        if task and not task.done():
+            task.cancel()
+        return {"cancelled": True, "id": model_id}
+
+    def to_traditional_hk(self, text: str) -> str:
+        """保留 Markdown 程式碼區塊，其餘文字轉為繁體中文（香港）。"""
+        if not text:
+            return text
+        parts = re.split(r"(```[\s\S]*?```)", text)
+        out = []
+        for idx, part in enumerate(parts):
+            if idx % 2 == 1:
+                out.append(part)
+            else:
+                out.append(self._converter.convert(part))
+        return "".join(out)
+
+    async def chat_completion(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        temperature: float = 0.4,
+        max_tokens: int = 1024,
+        inject_cantonese_prompt: bool = True,
+        web_bridge: Any = None,
+    ) -> dict[str, Any]:
+        if not self._active_model:
+            raise RuntimeError("目前未載入任何模型，請先於上方下拉選單選擇網上模型或本機模型。")
+
+        payload_msgs = list(messages)
+        if inject_cantonese_prompt:
+            if not payload_msgs or payload_msgs[0].get("role") != "system":
+                payload_msgs.insert(0, {"role": "system", "content": _CANTONESE_SYSTEM_PROMPT})
+            else:
+                payload_msgs[0] = {
+                    **payload_msgs[0],
+                    "content": _CANTONESE_SYSTEM_PROMPT + "\n" + str(payload_msgs[0].get("content", "")),
+                }
+
+        src = self._active_model.get("source")
+        if src == "web_bridge":
+            if web_bridge is None:
+                raise RuntimeError("Chrome 橋接服務未就緒")
+            provider = str(self._active_model.get("provider", "gemini"))
+            last_user = next((str(m["content"]) for m in reversed(messages) if m.get("role") == "user"), "").strip()
+            full_prompt = (
+                f"請以簡短繁體中文（香港廣東話，2至3句重點回覆）回答；如有數據可附圖表或表格：{last_user}"
+                if inject_cantonese_prompt
+                else last_user
+            )
+            bridge_res = await web_bridge.ask(provider, full_prompt)
+            return {
+                "choices": [{"message": {"role": "assistant", "content": self.to_traditional_hk(bridge_res["reply"])}}],
+                "raw_text": self.to_traditional_hk(bridge_res.get("raw_text", "")),
+                "dom_visuals": bridge_res.get("visuals", []),
+            }
+
+        if src == "cloud":
+            from ultron.jarvis_desktop.cloud_models import chat_with_cloud_provider
+
+            reply = await chat_with_cloud_provider(self._active_model["id"], payload_msgs, self._cfg)
+            return {"choices": [{"message": {"role": "assistant", "content": self.to_traditional_hk(reply)}}]}
+
+        url = self._active_model["endpoint_url"]
+        body = {
+            "model": self._active_model["api_model"],
+            "messages": payload_msgs,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "stream": False,
+        }
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            r = await client.post(url, json=body)
+            if r.status_code != 200:
+                raise RuntimeError(f"本機模型推論失敗（HTTP {r.status_code}）：{r.text[:300]}")
+            data = r.json()
+
+        choices = data.get("choices") or []
+        if choices and isinstance(choices[0].get("message"), dict):
+            raw = choices[0]["message"].get("content", "")
+            choices[0]["message"]["content"] = self.to_traditional_hk(raw)
+        return data

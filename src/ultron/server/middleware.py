@@ -48,13 +48,17 @@ def create_security_middleware() -> Any:
             # microphone=(self): the chat UI records voice input from this same
             # origin. An empty allowlist blocked its own feature.
             response.headers["Permissions-Policy"] = (
-                "camera=(), microphone=(self), geolocation=()"
+                "camera=(self), microphone=(self), geolocation=()"
             )
             # media-src blob: lets the UI play synthesized speech, which arrives
             # as a blob URL; default-src alone refused it.
             response.headers["Content-Security-Policy"] = (
-                "default-src 'self' 'unsafe-inline' 'unsafe-eval'; "
-                "media-src 'self' blob:"
+                "default-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; "
+                "connect-src 'self' http: https: ws: wss:; "
+                "media-src 'self' blob:; "
+                "font-src 'self' data:; "
+                "img-src 'self' data: blob: http: https:; "
+                "worker-src 'self' blob:"
             )
             return response
 
@@ -68,8 +72,11 @@ SECURITY_HEADERS = {
     "X-XSS-Protection": "1; mode=block",
     "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
     "Referrer-Policy": "strict-origin-when-cross-origin",
-    "Permissions-Policy": "camera=(), microphone=(self), geolocation=()",
+    "Permissions-Policy": "camera=(self), microphone=(self), geolocation=()",
     "Content-Security-Policy": (
-        "default-src 'self' 'unsafe-inline' 'unsafe-eval'; media-src 'self' blob:"
+        "default-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; "
+        "connect-src 'self' http: https: ws: wss:; "
+        "media-src 'self' blob:; font-src 'self' data:; img-src 'self' data: blob: http: https:; "
+        "worker-src 'self' blob:"
     ),
 }

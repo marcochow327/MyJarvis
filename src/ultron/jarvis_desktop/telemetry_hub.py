@@ -1,0 +1,188 @@
+"""整合 agent-hud 的系統資源監控（CPU/RAM/GPU/VRAM/SSD/網路）與 Agent 狀態中心。"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+
+import psutil
+
+from ultron.jarvis_desktop.config import load_config, resolve_path
+
+
+class TelemetryHub:
+    def __init__(self, cfg: dict[str, Any] | None = None) -> None:
+        self._cfg = cfg or load_config()
+        self._prev_net = psutil.net_io_counters()
+        self._prev_net_ts = time.monotonic()
+        self._prev_disk = psutil.disk_io_counters()
+        self._prev_disk_ts = time.monotonic()
+        psutil.cpu_percent(interval=None)
+
+    def _agent_status_path(self) -> Path:
+        raw = self._cfg.get("app", {}).get("agent_status_file", "agent-hud/agent-status.json")
+        return resolve_path(raw)
+
+    def read_agents(self) -> dict[str, Any]:
+        path = self._agent_status_path()
+        default = {
+            "agents": [
+                {"id": "jarvis", "name": "Jarvis", "status": "working", "task": "本機廣東話助理待機中", "progress": 100, "updatedAt": ""},
+                {"id": "copilot", "name": "Copilot", "status": "idle", "task": "等待指派任務...", "progress": 0, "updatedAt": ""},
+                {"id": "antigravity", "name": "Antigravity", "status": "idle", "task": "等待指派任務...", "progress": 0, "updatedAt": ""},
+                {"id": "gemini", "name": "Gemini", "status": "idle", "task": "等待指派任務...", "progress": 0, "updatedAt": ""},
+                {"id": "muse", "name": "Muse", "status": "idle", "task": "等待指派任務...", "progress": 0, "updatedAt": ""},
+            ]
+        }
+        if not path.is_file():
+            return default
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict) or not isinstance(data.get("agents"), list):
+                return default
+            for ag in data["agents"]:
+                if not isinstance(ag.get("tasks"), list):
+                    ag["tasks"] = [
+                        {
+                            "id": "default",
+                            "task": ag.get("task", "等待指派任務..."),
+                            "status": ag.get("status", "idle"),
+                            "progress": ag.get("progress", 0),
+                            "updatedAt": ag.get("updatedAt", ""),
+                        }
+                    ]
+            return data
+        except (OSError, ValueError):
+            return default
+
+    def update_agent(self, agent_id: str, status: str | None = None, task: str | None = None, progress: int | None = None) -> dict[str, Any]:
+        data = self.read_agents()
+        now_str = time.strftime("%H:%M:%S")
+        found = False
+        for ag in data["agents"]:
+            if ag.get("id") == agent_id:
+                if status is not None:
+                    ag["status"] = status
+                if task is not None:
+                    ag["task"] = task
+                if progress is not None:
+                    ag["progress"] = max(0, min(100, int(progress)))
+                ag["updatedAt"] = now_str
+                if ag.get("tasks"):
+                    t0 = ag["tasks"][0]
+                    if status is not None:
+                        t0["status"] = status
+                    if task is not None:
+                        t0["task"] = task
+                    if progress is not None:
+                        t0["progress"] = ag["progress"]
+                    t0["updatedAt"] = now_str
+                found = True
+                break
+        if not found:
+            data["agents"].append(
+                {
+                    "id": agent_id,
+                    "name": agent_id.capitalize(),
+                    "status": status or "idle",
+                    "task": task or "等待指派任務...",
+                    "progress": max(0, min(100, int(progress or 0))),
+                    "updatedAt": now_str,
+                }
+            )
+        path = self._agent_status_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        return data
+
+    def query_gpu(self) -> dict[str, Any]:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        try:
+            out = subprocess.check_output(
+                [
+                    "nvidia-smi",
+                    "--query-gpu=name,utilization.gpu,temperature.gpu,memory.used,memory.total,memory.free",
+                    "--format=csv,noheader,nounits",
+                ],
+                text=True,
+                timeout=2.5,
+                creationflags=flags,
+            ).strip()
+            if out:
+                parts = [p.strip() for p in out.splitlines()[0].split(",")]
+                if len(parts) >= 6:
+                    return {
+                        "gpu_name": parts[0],
+                        "gpu": int(float(parts[1])),
+                        "gpu_temp": int(float(parts[2])),
+                        "vram_used_mib": int(float(parts[3])),
+                        "vram_total_mib": int(float(parts[4])),
+                        "vram_free_mib": int(float(parts[5])),
+                        "gpuText": f"{parts[2]}°C · VRAM {parts[3]}/{parts[4]} MiB",
+                    }
+        except Exception:
+            pass
+        return {
+            "gpu_name": "未偵測",
+            "gpu": 0,
+            "gpu_temp": None,
+            "vram_used_mib": 0,
+            "vram_total_mib": 0,
+            "vram_free_mib": 0,
+            "gpuText": "無法取得 GPU 資訊",
+        }
+
+    def collect_metrics(self) -> dict[str, Any]:
+        cpu = round(psutil.cpu_percent(interval=None))
+        vm = psutil.virtual_memory()
+        ram_pct = round(vm.percent)
+        ram_used_gb = vm.used / (1024**3)
+        ram_total_gb = vm.total / (1024**3)
+
+        now = time.monotonic()
+        net = psutil.net_io_counters()
+        dt_net = max(0.2, now - self._prev_net_ts)
+        net_send = round(max(0.0, (net.bytes_sent - self._prev_net.bytes_sent) / dt_net))
+        net_recv = round(max(0.0, (net.bytes_recv - self._prev_net.bytes_recv) / dt_net))
+        self._prev_net = net
+        self._prev_net_ts = now
+
+        disk_io = psutil.disk_io_counters()
+        dt_disk = max(0.2, now - self._prev_disk_ts)
+        disk_mb_s = 0.0
+        if disk_io and self._prev_disk:
+            delta_bytes = (disk_io.read_bytes - self._prev_disk.read_bytes) + (
+                disk_io.write_bytes - self._prev_disk.write_bytes
+            )
+            disk_mb_s = round(max(0.0, delta_bytes / dt_disk / (1024 * 1024)), 1)
+        self._prev_disk = disk_io
+        self._prev_disk_ts = now
+
+        disks = {}
+        for drive in ("C:\\", "E:\\"):
+            try:
+                du = psutil.disk_usage(drive)
+                disks[drive[0]] = {
+                    "free_gb": round(du.free / (1024**3), 1),
+                    "total_gb": round(du.total / (1024**3), 1),
+                    "percent": round(du.percent),
+                }
+            except OSError:
+                pass
+
+        gpu_info = self.query_gpu()
+        return {
+            "cpu": cpu,
+            "ram": ram_pct,
+            "ramText": f"{ram_used_gb:.1f} / {ram_total_gb:.0f} GB",
+            "diskActive": min(100, round(disk_mb_s * 2)),
+            "diskActiveText": f"I/O {disk_mb_s} MB/s · E: 剩餘 {disks.get('E', {}).get('free_gb', '?')} GB",
+            "disks": disks,
+            "networkSend": net_send,
+            "networkReceive": net_recv,
+            "networkText": f"↑ {net_send // 1024} KB/s · ↓ {net_recv // 1024} KB/s",
+            **gpu_info,
+        }

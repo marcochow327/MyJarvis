@@ -487,6 +487,9 @@ def create_app(
     from ultron.server.ultron_brain import ultron_router
 
     app.include_router(ultron_router)
+    from ultron.jarvis_desktop.router import router as jarvis_desktop_router
+
+    app.include_router(jarvis_desktop_router)
     ultron_voice.warm()  # first spoken reply otherwise waits on scipy's import
     app_tracker.start()  # Windows app-usage sampler (app names only, local DB)
     assistant_tools.start()  # reminders + daily morning brief
@@ -532,6 +535,7 @@ def create_app(
     app.add_middleware(
         CORSMiddleware,
         allow_origins=_origins,
+        allow_origin_regex=r"^chrome-extension://[a-z]{32}$",
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],

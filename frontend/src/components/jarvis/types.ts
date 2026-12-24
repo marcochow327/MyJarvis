@@ -1,0 +1,165 @@
+export type WorkspaceId = '3d' | 'holo' | 'agents' | 'models' | 'logs';
+export type JarvisVisualState = 'idle' | 'listening' | 'thinking' | 'answering' | 'error';
+
+export interface LocalModelItem {
+  id: string;
+  name: string;
+  source: 'locmodel' | 'ollama' | 'catalog' | 'web_bridge' | 'cloud';
+  format: string;
+  path?: string;
+  provider?: string;
+  bridge_online?: boolean;
+  size_bytes: number;
+  size_gb: number;
+  status: 'running' | 'downloaded' | 'not_downloaded' | 'downloading' | 'error';
+  notes?: string;
+  download_progress?: {
+    downloaded_bytes: number;
+    total_bytes: number;
+    percent: number;
+    error?: string;
+  } | null;
+}
+
+export interface ModelsResponse {
+  models: LocalModelItem[];
+  active_model: LocalModelItem | null;
+  last_error: string;
+  llama_server_exe: string;
+  llama_server_exists: boolean;
+  models_dir: string;
+  ollama_ok: boolean;
+  ollama_error: string;
+  last_model_id: string;
+}
+
+export interface TelemetryMetrics {
+  cpu: number;
+  ram: number;
+  ramText: string;
+  diskActive: number;
+  diskActiveText: string;
+  disks?: Record<string, { free_gb: number; total_gb: number; percent: number }>;
+  networkSend: number;
+  networkReceive: number;
+  networkText: string;
+  gpu_name?: string;
+  gpu: number;
+  gpu_temp?: number | null;
+  vram_used_mib?: number;
+  vram_total_mib?: number;
+  vram_free_mib?: number;
+  gpuText: string;
+}
+
+export interface AgentItem {
+  id: string;
+  name: string;
+  status: 'idle' | 'working' | 'waiting' | 'done';
+  task: string;
+  progress: number;
+  updatedAt?: string;
+}
+
+export interface PendingAction {
+  action_id: string;
+  kind: 'pilot' | 'high_risk';
+  title: string;
+  will_do: string;
+  target: string;
+  risk_reason: string;
+  status: string;
+}
+
+export interface ActionLogItem {
+  ts: string;
+  kind: string;
+  title: string;
+  status: string;
+  detail: string;
+}
+
+export interface HoloWeatherHourly {
+  time: string;
+  precip_pct: number;
+  temp: number;
+}
+
+export type HoloVisual =
+  | {
+      id?: string;
+      timestamp?: string;
+      source_model?: string;
+      kind: 'weather';
+      title: string;
+      location: string;
+      day: string;
+      current_temp: number;
+      feels_like?: number | null;
+      condition: string;
+      high: number;
+      low: number;
+      precip_pct: number;
+      hourly: HoloWeatherHourly[];
+    }
+  | {
+      id?: string;
+      timestamp?: string;
+      source_model?: string;
+      kind: 'chart';
+      title: string;
+      chart_type: 'bar' | 'line';
+      labels: string[];
+      series: { name: string; values: number[]; unit: string }[];
+      headers?: string[];
+      rows?: string[][];
+    }
+  | {
+      id?: string;
+      timestamp?: string;
+      source_model?: string;
+      kind: 'table';
+      title: string;
+      headers: string[];
+      rows: string[][];
+    }
+  | {
+      id?: string;
+      timestamp?: string;
+      source_model?: string;
+      kind: 'metrics';
+      title: string;
+      items: { label: string; value_text: string; numeric_value: number; unit: string }[];
+    }
+  | {
+      id?: string;
+      timestamp?: string;
+      source_model?: string;
+      kind: 'image';
+      title: string;
+      src: string;
+    };
+
+export interface TTSStatus {
+  ready: boolean;
+  loading?: boolean;
+  mode: 'voice' | 'text_only';
+  engine: string;
+  tts_mode?: 'auto' | 'sapi_hk' | 'cosyvoice';
+  error?: string;
+  device?: string;
+  sapi_hk_available?: boolean;
+  sapi_hk_voice?: string;
+  cosyvoice_ready?: boolean;
+  cosyvoice_device?: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  spoken_text?: string;
+  visual?: HoloVisual | null;
+  model?: string;
+  elapsed_ms?: number;
+}

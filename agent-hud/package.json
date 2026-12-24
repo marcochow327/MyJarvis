@@ -1,0 +1,11 @@
+{
+  "name": "agent-hud",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@microsoft/copilot-sdk": "2.0.11"
+  }
+}

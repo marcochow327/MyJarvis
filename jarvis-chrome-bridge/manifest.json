@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "Jarvis Chrome Bridge (Gemini / Grok / Muse)",
+  "version": "1.2.0",
+  "description": "Connect local Jarvis Desktop App to open Gemini, Grok, and Muse tabs or Chrome desktop PWA windows (no API key required).",
+  "permissions": [
+    "tabs",
+    "alarms",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:8000/*",
+    "http://localhost:8000/*",
+    "https://gemini.google.com/*",
+    "https://grok.com/*",
+    "https://x.com/*",
+    "https://muse.ai/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://gemini.google.com/*",
+        "https://grok.com/*",
+        "https://x.com/*",
+        "https://muse.ai/*"
+      ],
+      "js": [
+        "chat-adapter.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

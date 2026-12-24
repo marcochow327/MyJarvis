@@ -1,0 +1,13 @@
+﻿## Agent HUD é€²åº¦å›žå ±è¦å‰‡
+ç•¶ä½ é–‹å§‹åŸ·è¡Œä»»å‹™ã€é€²å…¥ä¸‹ä¸€å€‹ä¸»è¦æ­¥é©Ÿã€éœ€è¦ä½¿ç”¨è€…ç¢ºèªï¼ˆwaitingï¼‰ã€æˆ–å®Œæˆä»»å‹™ï¼ˆdoneï¼‰æ™‚ï¼Œè«‹åœ¨çµ‚ç«¯æ©Ÿéœé»˜åŸ·è¡Œä»¥ä¸‹ PowerShell æŒ‡ä»¤å›žå ±é€²åº¦çµ¦æœ¬æ©Ÿå„€è¡¨æ¿ï¼š
+
+Invoke-RestMethod -Uri "http://localhost:3456/api/status" -Method Post -ContentType "application/json; charset=utf-8" -Body '{"id":"antigravity","taskId":"<è©²å·¥ä½œéšŽæ®µç”¢ç”Ÿçš„ UUID>","status":"working","task":"ç°¡çŸ­æ­¥é©Ÿèªªæ˜Ž","progress":50}'
+
+è¦å‰‡ï¼š
+- id å›ºå®šç‚º "antigravity"
+- æ¯å€‹ chat/session é–‹å§‹æ™‚ç”¢ç”Ÿä¸€å€‹æ–°çš„ UUID ä½œç‚º taskIdï¼ˆä¸è¦ç…§æŠ„ç¯„ä¾‹ï¼‰ï¼Œä¸¦åœ¨è©²å·¥ä½œéšŽæ®µçš„æ‰€æœ‰å›žå ±ä¸­é‡è¤‡ä½¿ç”¨ï¼›ä¸åŒ chat/session ä¸å¯å…±ç”¨ã€‚
+- status åªèƒ½æ˜¯ï¼š"working"ã€"waiting"ã€"done"
+- progress ç‚º 0~100 æ•´æ•¸ï¼Œå®Œæˆæ™‚è¨­ç‚º 100
+- å›žå ±æ™‚è«‹åŒæ™‚åŠ å…¥ summaryï¼ˆçµè«–ï¼‰èˆ‡ messagesï¼ˆæœ¬å›žåˆçš„ user/assistant è¨Šæ¯ï¼Œæ¯å‰‡å«å”¯ä¸€ idã€roleã€textï¼Œå¯é¸ choicesï¼‰ï¼Œè®“ HUD é¡¯ç¤ºå°è©±ã€‚
+- æ¯å€‹å›žåˆé–‹å§‹æ™‚ï¼Œå…ˆ GET http://localhost:3456/api/replies?id=antigravity&taskId=<taskId> è®€å– HUD å›žè¦†ä¸¦ç•¶ä½œä½¿ç”¨è€…è¼¸å…¥è™•ç†ï¼Œè™•ç†å¾Œç”¨ DELETE /api/replies ç¢ºèªã€‚
+

@@ -1,0 +1,67 @@
+# Jarvis 桌面 App 純本機設定檔（全部路徑與端點皆由此設定，不寫死於程式碼）
+
+[app]
+host = "127.0.0.1"
+port = 8000
+local_only = false
+disable_cloud = false
+disable_gmail_calendar = true
+state_file = "~/.openjarvis/jarvis_desktop_state.json"
+agent_status_file = "agent-hud/agent-status.json"
+default_workspace = "holo"
+
+[locmodel]
+settings_path = "C:/Users/Marco/AppData/Local/LocModelData/settings.json"
+engine_json_path = "C:/Users/Marco/AppData/Local/LocModelData/engines/engine.json"
+models_dir = "E:/AI-Models"
+llama_server_port = 8686
+ctx_size = 4096
+flash_attn = "on"
+kv_cache_type = "q8_0"
+forbidden_drives = ["D:"]
+
+[ollama]
+enabled = true
+base_url = "http://127.0.0.1:11434"
+
+[catalog]
+downloadable = []
+
+[stt]
+engine = "sensevoice-onnx"
+model_dir = "E:/AI-Models/speech/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"
+language = "yue"
+use_itn = true
+num_threads = 4
+wake_word_enabled = false
+
+[tts]
+engine = "cosyvoice"
+python_exe = "E:/AI-Models/speech/cosyvoice-venv/Scripts/python.exe"
+repo_dir = "E:/AI-Models/speech/CosyVoice"
+model_dir = "E:/AI-Models/speech/CosyVoice2-0.5B"
+prompt_wav = "E:/AI-Models/speech/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09/test_wavs/yue.wav"
+prompt_text = "多謝你今日嚟睇我哋嘅新產品。"
+instruct_text = "用粵語說這句話"
+device = "auto"
+worker_host = "127.0.0.1"
+worker_port = 8788
+allow_mandarin_fallback = false
+
+[commands.whitelist]
+folders = [
+  "C:/Users/Marco/Documents/GitHub/OpenJarvis",
+  "E:/AI-Models",
+]
+apps = [
+  "notepad",
+  "calc",
+  "explorer",
+]
+
+[gestures]
+cooldown_ms = 1400
+pinch_threshold = 0.06
+open_palm_threshold = 4
+fist_threshold = 0
+wave_delta_x = 0.18
