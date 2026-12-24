@@ -88,6 +88,9 @@ class PreferencesReq(BaseModel):
     tts_muted: bool | None = None
     tts_device: str | None = None
     tts_mode: str | None = None
+    tts_edge_voice: str | None = None
+    tts_gemini_voice: str | None = None
+    tts_sapi_voice: str | None = None
     performance_mode: bool | None = None
     workspace: str | None = None
     web_search_enabled: bool | None = None
@@ -97,8 +100,19 @@ class PreferencesReq(BaseModel):
 def update_preferences(req: PreferencesReq) -> dict[str, Any]:
     patch = {k: v for k, v in req.model_dump().items() if v is not None}
     saved = save_state(patch, _CFG)
+    if req.tts_edge_voice is not None or req.tts_gemini_voice is not None or req.tts_sapi_voice is not None:
+        _TTS.set_voices(
+            edge_voice=req.tts_edge_voice,
+            gemini_voice=req.tts_gemini_voice,
+            sapi_voice=req.tts_sapi_voice,
+        )
     if req.tts_mode is not None:
         _TTS.set_mode(req.tts_mode)
+        if req.tts_mode == "cosyvoice":
+            import threading
+
+            threading.Thread(target=lambda: _TTS.ensure_started(timeout_s=90.0), daemon=True).start()
+    if req.tts_mode is not None or req.tts_edge_voice is not None or req.tts_gemini_voice is not None or req.tts_sapi_voice is not None:
         _broadcast("tts", _TTS.status())
     return {"ok": True, "persisted": saved}
 
@@ -371,14 +385,14 @@ async def transcribe_audio(file: UploadFile = File(...)) -> dict[str, Any]:
 
 @router.post("/tts/speak")
 def speak_cantonese(req: TTSReq) -> Response:
-    wav_bytes, st = _TTS.synthesize(req.text)
-    if wav_bytes is None:
+    audio_bytes, media_type, st = _TTS.synthesize(req.text)
+    if audio_bytes is None:
         return Response(
             content=json.dumps({"ok": False, **st}, ensure_ascii=False),
             status_code=503,
             media_type="application/json; charset=utf-8",
         )
-    return Response(content=wav_bytes, media_type="audio/wav")
+    return Response(content=audio_bytes, media_type=media_type)
 
 
 @router.post("/chat")

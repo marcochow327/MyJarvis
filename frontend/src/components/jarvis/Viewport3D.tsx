@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { BarChart3 } from 'lucide-react';
 import * as THREE from 'three';
+import type { AudioReactiveController } from './audioReactive';
 import type { JarvisVisualState } from './types';
 
 interface Viewport3DProps {
@@ -8,6 +9,8 @@ interface Viewport3DProps {
   rotateDelta: { dx: number; dy: number; seq: number };
   visualState?: JarvisVisualState;
   performanceMode?: boolean;
+  audioController?: AudioReactiveController | null;
+  micEnabled?: boolean;
   headerBadge?: string;
   hasDataVisual?: boolean;
   onSwitchToData?: () => void;
@@ -17,19 +20,41 @@ interface Viewport3DProps {
   onResetRequest?: () => void;
 }
 
-const STATE_HEX: Record<JarvisVisualState, string> = {
-  idle: '#22d3ee',
-  listening: '#34d399',
-  thinking: '#f59e0b',
-  answering: '#cffafe',
-  error: '#f43f5e',
-};
+function createGlowSpriteTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, 'rgba(240, 252, 255, 1)');
+    g.addColorStop(0.25, 'rgba(125, 211, 252, 0.85)');
+    g.addColorStop(0.55, 'rgba(14, 165, 233, 0.28)');
+    g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function seededRandom(seed: number): () => number {
+  let s = seed % 2147483647;
+  if (s <= 0) s += 2147483646;
+  return () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+}
 
 export function Viewport3D({
   explodeTarget,
   rotateDelta,
   visualState = 'idle',
   performanceMode = false,
+  audioController = null,
+  micEnabled = true,
   headerBadge,
   hasDataVisual = false,
   onSwitchToData,
@@ -40,10 +65,12 @@ export function Viewport3D({
 }: Viewport3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const explodeRef = useRef(explodeTarget);
-  const targetRotRef = useRef({ x: 0.22, y: 0.4 });
-  const zoomRef = useRef(7.4);
+  const targetRotRef = useRef({ x: 0.16, y: 0.4 });
+  const zoomRef = useRef(7.2);
   const stateRef = useRef<JarvisVisualState>(visualState);
-  const perfRef = useRef(performanceMode);
+  const audioRef = useRef<AudioReactiveController | null>(audioController);
+  const micEnabledRef = useRef(micEnabled);
+  const lastInteractAtRef = useRef<number>(0);
 
   useEffect(() => {
     explodeRef.current = explodeTarget;
@@ -54,13 +81,18 @@ export function Viewport3D({
   }, [visualState]);
 
   useEffect(() => {
-    perfRef.current = performanceMode;
-  }, [performanceMode]);
+    audioRef.current = audioController;
+  }, [audioController]);
+
+  useEffect(() => {
+    micEnabledRef.current = micEnabled;
+  }, [micEnabled]);
 
   useEffect(() => {
     if (rotateDelta.seq > 0) {
       targetRotRef.current.y += rotateDelta.dx;
-      targetRotRef.current.x = Math.max(-1.2, Math.min(1.2, targetRotRef.current.x + rotateDelta.dy));
+      targetRotRef.current.x = Math.max(-1.1, Math.min(1.1, targetRotRef.current.x + rotateDelta.dy));
+      lastInteractAtRef.current = performance.now();
     }
   }, [rotateDelta]);
 
@@ -68,145 +100,368 @@ export function Viewport3D({
     const el = mountRef.current;
     if (!el) return;
 
+    const isPerf = performanceMode;
+    const rand = seededRandom(20261224);
+
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#030916');
 
     const camera = new THREE.PerspectiveCamera(45, el.clientWidth / Math.max(1, el.clientHeight), 0.1, 100);
-    camera.position.set(0, 0.75, zoomRef.current);
+    camera.position.set(0, 0.72, zoomRef.current);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: !perfRef.current, alpha: false, powerPreference: 'low-power' });
-    renderer.setPixelRatio(perfRef.current ? 1 : Math.min(window.devicePixelRatio, 1.5));
+    const renderer = new THREE.WebGLRenderer({ antialias: !isPerf, alpha: false, powerPreference: 'low-power' });
+    renderer.setPixelRatio(isPerf ? 1 : Math.min(window.devicePixelRatio, 1.5));
     renderer.setSize(el.clientWidth, el.clientHeight);
     el.innerHTML = '';
     el.appendChild(renderer.domElement);
 
-    // 燈光
-    scene.add(new THREE.AmbientLight('#7dd3fc', 0.75));
-    const keyLight = new THREE.DirectionalLight('#22d3ee', 2.0);
-    keyLight.position.set(5, 8, 6);
-    scene.add(keyLight);
-    const rimLight = new THREE.PointLight('#f59e0b', 1.5, 20);
-    rimLight.position.set(-4, -2, 4);
-    scene.add(rimLight);
+    const glowTex = createGlowSpriteTexture();
+    const disposables: { dispose: () => void }[] = [glowTex];
 
-    // 投影台網格地板
-    const grid = new THREE.GridHelper(16, 24, '#0ea5e9', '#0a1628');
+    // 投影台網格地板 + 光錐 + 地面雙光圈
+    const grid = new THREE.GridHelper(16, 24, '#0ea5e9', '#071c36');
     grid.position.y = -2.45;
     scene.add(grid);
 
-    // 全息投影光錐與地面光圈
     const coneMat = new THREE.MeshBasicMaterial({
-      color: '#22d3ee',
+      color: '#0ea5e9',
       transparent: true,
-      opacity: 0.08,
+      opacity: 0.07,
       side: THREE.DoubleSide,
       depthWrite: false,
+      blending: THREE.AdditiveBlending,
     });
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(2.1, 2.4, 32, 1, true), coneMat);
+    const coneGeo = new THREE.ConeGeometry(2.15, 2.35, 32, 1, true);
+    const cone = new THREE.Mesh(coneGeo, coneMat);
     cone.rotation.x = Math.PI;
     cone.position.y = -1.2;
     scene.add(cone);
+    disposables.push(coneGeo, coneMat);
 
+    const groundRingGeo1 = new THREE.RingGeometry(1.52, 1.63, 48);
     const groundRingMat1 = new THREE.MeshBasicMaterial({
-      color: '#22d3ee',
+      color: '#38bdf8',
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.42,
       side: THREE.DoubleSide,
       depthWrite: false,
+      blending: THREE.AdditiveBlending,
     });
-    const groundRing1 = new THREE.Mesh(new THREE.RingGeometry(1.55, 1.66, 48), groundRingMat1);
+    const groundRing1 = new THREE.Mesh(groundRingGeo1, groundRingMat1);
     groundRing1.rotation.x = -Math.PI / 2;
     groundRing1.position.y = -2.42;
     scene.add(groundRing1);
 
-    const groundRing2 = new THREE.Mesh(
-      new THREE.RingGeometry(2.02, 2.09, 48),
-      new THREE.MeshBasicMaterial({ color: '#22d3ee', transparent: true, opacity: 0.25, side: THREE.DoubleSide, depthWrite: false }),
-    );
+    const groundRingGeo2 = new THREE.RingGeometry(2.02, 2.08, 48);
+    const groundRingMat2 = new THREE.MeshBasicMaterial({
+      color: '#0284c7',
+      transparent: true,
+      opacity: 0.25,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const groundRing2 = new THREE.Mesh(groundRingGeo2, groundRingMat2);
     groundRing2.rotation.x = -Math.PI / 2;
     groundRing2.position.y = -2.42;
     scene.add(groundRing2);
+    disposables.push(groundRingGeo1, groundRingMat1, groundRingGeo2, groundRingMat2);
 
-    // 多組件 Jarvis 全息核心裝配體
+    // 主全息神經球群組
     const root = new THREE.Group();
     scene.add(root);
 
-    interface PartMeta {
-      mesh: THREE.Object3D;
-      basePos: THREE.Vector3;
-      explodeVec: THREE.Vector3;
-    }
-    const parts: PartMeta[] = [];
+    // 1. 中心藍白核心光團 + 核心粒子（180 normal / 60 perf）
+    const coreGroup = new THREE.Group();
+    root.add(coreGroup);
 
-    const addPart = (mesh: THREE.Object3D, bx: number, by: number, bz: number, ex: number, ey: number, ez: number) => {
-      mesh.position.set(bx, by, bz);
-      root.add(mesh);
-      parts.push({
-        mesh,
-        basePos: new THREE.Vector3(bx, by, bz),
-        explodeVec: new THREE.Vector3(ex, ey, ez),
-      });
-    };
+    const spriteMat1 = new THREE.SpriteMaterial({
+      map: glowTex,
+      color: '#e0f7ff',
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const sprite1 = new THREE.Sprite(spriteMat1);
+    sprite1.scale.set(1.25, 1.25, 1);
+    coreGroup.add(sprite1);
 
-    const coreMat = new THREE.MeshStandardMaterial({
+    const spriteMat2 = new THREE.SpriteMaterial({
+      map: glowTex,
       color: '#38bdf8',
-      emissive: '#0284c7',
-      emissiveIntensity: 1.35,
-      metalness: 0.25,
-      roughness: 0.2,
+      transparent: true,
+      opacity: 0.45,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const sprite2 = new THREE.Sprite(spriteMat2);
+    sprite2.scale.set(2.15, 2.15, 1);
+    coreGroup.add(sprite2);
+    disposables.push(spriteMat1, spriteMat2);
+
+    const coreCount = isPerf ? 60 : 180;
+    const corePos = new Float32Array(coreCount * 3);
+    for (let i = 0; i < coreCount; i++) {
+      const r = 0.1 + rand() * 0.46;
+      const theta = rand() * Math.PI * 2;
+      const phi = Math.acos(2 * rand() - 1);
+      corePos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      corePos[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
+      corePos[i * 3 + 2] = r * Math.cos(phi);
+    }
+    const coreGeo = new THREE.BufferGeometry();
+    coreGeo.setAttribute('position', new THREE.BufferAttribute(corePos, 3));
+    const corePtsMat = new THREE.PointsMaterial({
+      map: glowTex,
+      color: '#e0f7ff',
+      size: 0.12,
       transparent: true,
       opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
     });
-    const coreMesh = new THREE.Mesh(new THREE.IcosahedronGeometry(0.8, 2), coreMat);
-    addPart(coreMesh, 0, 0, 0, 0, 0, 0);
+    coreGroup.add(new THREE.Points(coreGeo, corePtsMat));
+    disposables.push(coreGeo, corePtsMat);
 
-    const innerRingMat = new THREE.MeshStandardMaterial({
-      color: '#22d3ee',
-      emissive: '#0891b2',
-      emissiveIntensity: 0.85,
-      transparent: true,
-      opacity: 0.78,
-      metalness: 0.6,
-      roughness: 0.25,
-    });
-    const innerRing = new THREE.Mesh(new THREE.TorusGeometry(1.32, 0.06, 14, 56), innerRingMat);
-    innerRing.rotation.x = Math.PI / 3;
-    addPart(innerRing, 0, 0, 0, 0, 0.85, 0);
+    // 2. 六層同心藍色光環（不同傾角、不同轉速、反向旋轉 + 徑向電路刻度）
+    const ringSpecs = [
+      { r: 0.72, rx: 0.35, rz: 0.15, speed: 0.0085, dir: 1, col: '#7dd3fc', pts: isPerf ? 30 : 110 },
+      { r: 1.05, rx: -0.78, rz: 0.42, speed: 0.0068, dir: -1, col: '#38bdf8', pts: isPerf ? 36 : 140 },
+      { r: 1.38, rx: 1.05, rz: -0.55, speed: 0.0052, dir: 1, col: '#0ea5e9', pts: isPerf ? 40 : 160 },
+      { r: 1.72, rx: -0.45, rz: -0.95, speed: 0.0044, dir: -1, col: '#38bdf8', pts: isPerf ? 40 : 170 },
+      { r: 2.04, rx: 0.62, rz: 0.85, speed: 0.0036, dir: 1, col: '#7dd3fc', pts: isPerf ? 38 : 160 },
+      { r: 2.32, rx: -1.15, rz: 0.25, speed: 0.0028, dir: -1, col: '#0284c7', pts: isPerf ? 36 : 160 },
+    ];
 
-    const outerRingMat = new THREE.MeshStandardMaterial({
-      color: '#f59e0b',
-      emissive: '#b45309',
-      emissiveIntensity: 0.7,
-      transparent: true,
-      opacity: 0.72,
-      metalness: 0.7,
-      roughness: 0.25,
-    });
-    const outerRing = new THREE.Mesh(new THREE.TorusGeometry(1.88, 0.05, 14, 64), outerRingMat);
-    outerRing.rotation.y = Math.PI / 4;
-    addPart(outerRing, 0, 0, 0, 0, -0.85, 0);
+    interface RingObj {
+      group: THREE.Group;
+      speed: number;
+      dir: number;
+      lineMat: THREE.LineBasicMaterial;
+      ptsMat: THREE.PointsMaterial;
+      baseCol: THREE.Color;
+    }
+    const rings: RingObj[] = [];
 
-    const finMat = new THREE.MeshStandardMaterial({ color: '#16243b', metalness: 0.82, roughness: 0.3 });
-    for (let i = 0; i < 8; i++) {
-      const ang = (i / 8) * Math.PI * 2;
-      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.88, 0.12), finMat);
-      fin.rotation.y = -ang;
-      const r = 1.5;
-      addPart(
-        fin,
-        Math.cos(ang) * r,
-        0,
-        Math.sin(ang) * r,
-        Math.cos(ang) * 1.4,
-        i % 2 === 0 ? 0.45 : -0.45,
-        Math.sin(ang) * 1.4,
-      );
+    for (const spec of ringSpecs) {
+      const rg = new THREE.Group();
+      rg.rotation.set(spec.rx, rand() * Math.PI, spec.rz);
+      root.add(rg);
+
+      const segs: number[] = [];
+      const arcCount = 10;
+      const arcStep = (Math.PI * 2) / arcCount;
+      for (let a = 0; a < arcCount; a++) {
+        const start = a * arcStep + 0.06;
+        const end = (a + 1) * arcStep - 0.1;
+        const sub = 6;
+        for (let s = 0; s < sub; s++) {
+          const t0 = start + ((end - start) * s) / sub;
+          const t1 = start + ((end - start) * (s + 1)) / sub;
+          segs.push(
+            Math.cos(t0) * spec.r, Math.sin(t0) * spec.r, 0,
+            Math.cos(t1) * spec.r, Math.sin(t1) * spec.r, 0,
+          );
+        }
+        // 電路短刻度線
+        if (a % 2 === 0) {
+          const tickAng = start + (end - start) * 0.5;
+          const tickLen = 0.08 + rand() * 0.16;
+          segs.push(
+            Math.cos(tickAng) * spec.r, Math.sin(tickAng) * spec.r, 0,
+            Math.cos(tickAng) * (spec.r + tickLen), Math.sin(tickAng) * (spec.r + tickLen), 0,
+          );
+        }
+      }
+      const lineGeo = new THREE.BufferGeometry();
+      lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(segs, 3));
+      const lineMat = new THREE.LineBasicMaterial({
+        color: spec.col,
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      rg.add(new THREE.LineSegments(lineGeo, lineMat));
+
+      const rPts = new Float32Array(spec.pts * 3);
+      for (let i = 0; i < spec.pts; i++) {
+        const ang = rand() * Math.PI * 2;
+        const rr = spec.r + (rand() - 0.5) * 0.07;
+        rPts[i * 3] = Math.cos(ang) * rr;
+        rPts[i * 3 + 1] = Math.sin(ang) * rr;
+        rPts[i * 3 + 2] = (rand() - 0.5) * 0.05;
+      }
+      const ptsGeo = new THREE.BufferGeometry();
+      ptsGeo.setAttribute('position', new THREE.BufferAttribute(rPts, 3));
+      const ptsMat = new THREE.PointsMaterial({
+        map: glowTex,
+        color: spec.col,
+        size: 0.085,
+        transparent: true,
+        opacity: 0.78,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      rg.add(new THREE.Points(ptsGeo, ptsMat));
+      disposables.push(lineGeo, lineMat, ptsGeo, ptsMat);
+      rings.push({ group: rg, speed: spec.speed, dir: spec.dir, lineMat, ptsMat, baseCol: new THREE.Color(spec.col) });
     }
 
-    const capMat = new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.7, roughness: 0.3 });
-    addPart(new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.85, 0.22, 12), capMat), 0, 1.1, 0, 0, 1.3, 0);
-    addPart(new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.5, 0.22, 12), capMat), 0, -1.1, 0, 0, -1.3, 0);
+    // 3. 球面經緯光絲網
+    const latticeGroup = new THREE.Group();
+    root.add(latticeGroup);
+    const latSegs: number[] = [];
+    const latR = 1.48;
+    const meridians = isPerf ? 6 : 12;
+    for (let m = 0; m < meridians; m++) {
+      const phi = (m / meridians) * Math.PI * 2;
+      for (let s = 0; s < 24; s += 2) {
+        const t0 = (s / 24) * Math.PI;
+        const t1 = ((s + 1.3) / 24) * Math.PI;
+        latSegs.push(
+          latR * Math.sin(t0) * Math.cos(phi), latR * Math.cos(t0), latR * Math.sin(t0) * Math.sin(phi),
+          latR * Math.sin(t1) * Math.cos(phi), latR * Math.cos(t1), latR * Math.sin(t1) * Math.sin(phi),
+        );
+      }
+    }
+    const parallels = isPerf ? 4 : 7;
+    for (let p = 1; p < parallels; p++) {
+      const theta = (p / parallels) * Math.PI;
+      const rr = latR * Math.sin(theta);
+      const yy = latR * Math.cos(theta);
+      for (let s = 0; s < 32; s += 2) {
+        const a0 = (s / 32) * Math.PI * 2;
+        const a1 = ((s + 1.4) / 32) * Math.PI * 2;
+        latSegs.push(rr * Math.cos(a0), yy, rr * Math.sin(a0), rr * Math.cos(a1), yy, rr * Math.sin(a1));
+      }
+    }
+    const latGeo = new THREE.BufferGeometry();
+    latGeo.setAttribute('position', new THREE.Float32BufferAttribute(latSegs, 3));
+    const latMat = new THREE.LineBasicMaterial({
+      color: '#0284c7',
+      transparent: true,
+      opacity: 0.36,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    latticeGroup.add(new THREE.LineSegments(latGeo, latMat));
+    disposables.push(latGeo, latMat);
 
+    // 4. 神經節點與突觸連接線（600 normal / 200 perf）
+    const neuralGroup = new THREE.Group();
+    root.add(neuralGroup);
+    const nodeCount = isPerf ? 200 : 600;
+    const nodePos = new Float32Array(nodeCount * 3);
+    const shells = [0.82, 1.32, 1.78];
+    for (let i = 0; i < nodeCount; i++) {
+      const r = shells[i % shells.length] + (rand() - 0.5) * 0.14;
+      const theta = rand() * Math.PI * 2;
+      const phi = Math.acos(2 * rand() - 1);
+      nodePos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      nodePos[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
+      nodePos[i * 3 + 2] = r * Math.cos(phi);
+    }
+    const nodeGeo = new THREE.BufferGeometry();
+    nodeGeo.setAttribute('position', new THREE.BufferAttribute(nodePos, 3));
+    const nodeMat = new THREE.PointsMaterial({
+      map: glowTex,
+      color: '#7dd3fc',
+      size: 0.09,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    neuralGroup.add(new THREE.Points(nodeGeo, nodeMat));
+
+    const synSegs: number[] = [];
+    const maxSyn = isPerf ? 180 : 650;
+    for (let i = 0; i < nodeCount && synSegs.length / 6 < maxSyn; i++) {
+      const ax = nodePos[i * 3];
+      const ay = nodePos[i * 3 + 1];
+      const az = nodePos[i * 3 + 2];
+      for (let j = i + 1; j < Math.min(nodeCount, i + 28) && synSegs.length / 6 < maxSyn; j++) {
+        const dx = ax - nodePos[j * 3];
+        const dy = ay - nodePos[j * 3 + 1];
+        const dz = az - nodePos[j * 3 + 2];
+        if (dx * dx + dy * dy + dz * dz < 0.34) {
+          synSegs.push(ax, ay, az, nodePos[j * 3], nodePos[j * 3 + 1], nodePos[j * 3 + 2]);
+        }
+      }
+    }
+    const synGeo = new THREE.BufferGeometry();
+    synGeo.setAttribute('position', new THREE.Float32BufferAttribute(synSegs, 3));
+    const synMat = new THREE.LineBasicMaterial({
+      color: '#0ea5e9',
+      transparent: true,
+      opacity: 0.34,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    neuralGroup.add(new THREE.LineSegments(synGeo, synMat));
+    disposables.push(nodeGeo, nodeMat, synGeo, synMat);
+
+    // 5. 外圍細碎光塵與短弧線（820 normal / 240 perf）
+    const dustGroup = new THREE.Group();
+    root.add(dustGroup);
+    const dustCount = isPerf ? 240 : 820;
+    const dustBase = new Float32Array(dustCount * 3);
+    const dustPos = new Float32Array(dustCount * 3);
+    for (let i = 0; i < dustCount; i++) {
+      const r = 1.95 + rand() * 0.8;
+      const theta = rand() * Math.PI * 2;
+      const phi = Math.acos(2 * rand() - 1);
+      const x = r * Math.sin(phi) * Math.cos(theta);
+      const y = r * Math.sin(phi) * Math.sin(theta);
+      const z = r * Math.cos(phi);
+      dustBase[i * 3] = x;
+      dustBase[i * 3 + 1] = y;
+      dustBase[i * 3 + 2] = z;
+      dustPos[i * 3] = x;
+      dustPos[i * 3 + 1] = y;
+      dustPos[i * 3 + 2] = z;
+    }
+    const dustGeo = new THREE.BufferGeometry();
+    const dustAttr = new THREE.BufferAttribute(dustPos, 3);
+    dustGeo.setAttribute('position', dustAttr);
+    const dustMat = new THREE.PointsMaterial({
+      map: glowTex,
+      color: '#bae6fd',
+      size: 0.065,
+      transparent: true,
+      opacity: 0.65,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    dustGroup.add(new THREE.Points(dustGeo, dustMat));
+
+    const arcSegs: number[] = [];
+    const arcTotal = isPerf ? 45 : 150;
+    for (let i = 0; i < arcTotal; i++) {
+      const r = 1.85 + rand() * 0.72;
+      const theta = rand() * Math.PI * 2;
+      const phi = Math.acos(2 * rand() - 1);
+      const x = r * Math.sin(phi) * Math.cos(theta);
+      const y = r * Math.sin(phi) * Math.sin(theta);
+      const z = r * Math.cos(phi);
+      const len = 0.08 + rand() * 0.14;
+      arcSegs.push(x, y, z, x + (rand() - 0.5) * len, y + (rand() - 0.5) * len, z + (rand() - 0.5) * len);
+    }
+    const outerArcGeo = new THREE.BufferGeometry();
+    outerArcGeo.setAttribute('position', new THREE.Float32BufferAttribute(arcSegs, 3));
+    const outerArcMat = new THREE.LineBasicMaterial({
+      color: '#7dd3fc',
+      transparent: true,
+      opacity: 0.45,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    dustGroup.add(new THREE.LineSegments(outerArcGeo, outerArcMat));
+    disposables.push(dustGeo, dustMat, outerArcGeo, outerArcMat);
+
+    // 滑鼠拖曳與滾輪縮放
     let dragging = false;
     let lastX = 0;
     let lastY = 0;
@@ -214,16 +469,19 @@ export function Viewport3D({
       dragging = true;
       lastX = e.clientX;
       lastY = e.clientY;
+      lastInteractAtRef.current = performance.now();
     };
     const onMove = (e: PointerEvent) => {
       if (!dragging) return;
       targetRotRef.current.y += (e.clientX - lastX) * 0.008;
-      targetRotRef.current.x = Math.max(-1.2, Math.min(1.2, targetRotRef.current.x + (e.clientY - lastY) * 0.008));
+      targetRotRef.current.x = Math.max(-1.1, Math.min(1.1, targetRotRef.current.x + (e.clientY - lastY) * 0.008));
       lastX = e.clientX;
       lastY = e.clientY;
+      lastInteractAtRef.current = performance.now();
     };
     const onUp = () => {
       dragging = false;
+      lastInteractAtRef.current = performance.now();
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
@@ -249,38 +507,78 @@ export function Viewport3D({
     let currentExplode = explodeRef.current;
     let raf = 0;
     let frameCount = 0;
-    const tmpColor = new THREE.Color();
+    const errRed = new THREE.Color('#f43f5e');
+    const coreCol1 = new THREE.Color('#e0f7ff');
+    const coreCol2 = new THREE.Color('#38bdf8');
 
     const animate = () => {
       raf = requestAnimationFrame(animate);
       frameCount += 1;
-      if (perfRef.current && !dragging && frameCount % 15 !== 0) return;
+      if (isPerf && !dragging && frameCount % 16 !== 0) return;
 
+      const now = performance.now();
       const st = stateRef.current;
-      tmpColor.set(STATE_HEX[st] || '#22d3ee');
-      coreMat.emissive.lerp(tmpColor, 0.12);
-      coneMat.color.lerp(tmpColor, 0.12);
-      groundRingMat1.color.lerp(tmpColor, 0.12);
-      innerRingMat.color.lerp(tmpColor, 0.12);
+      const audio = audioRef.current
+        ? audioRef.current.sample(now, micEnabledRef.current)
+        : { level: 0, low: 0, high: 0, active: false, source: 'none' as const, timeDomain: null };
 
-      const t = performance.now() * 0.001;
-      const pulseSpeed = st === 'thinking' ? 5.0 : st === 'listening' ? 3.5 : 1.6;
-      const pulseAmp = perfRef.current ? 0 : st === 'listening' ? 0.07 : 0.035;
-      const s = 1 + Math.sin(t * pulseSpeed) * pulseAmp;
-      coreMesh.scale.set(s, s, s);
+      const t = now * 0.001;
+      const breathe = isPerf ? 0 : Math.sin(t * 1.5) * 0.025;
+      const rootScale = 1 + breathe + audio.low * 0.14;
+      root.scale.set(rootScale, rootScale, rootScale);
 
-      if (!perfRef.current) {
-        const ringSpeed = st === 'thinking' ? 0.025 : 0.005;
-        innerRing.rotation.z += ringSpeed;
-        outerRing.rotation.z -= ringSpeed * 0.7;
-        if (!dragging) {
-          targetRotRef.current.y += st === 'thinking' ? 0.006 : 0.0018;
-        }
+      // 核心保持藍色；僅 error 狀態短暫閃紅
+      if (st === 'error') {
+        spriteMat1.color.lerp(errRed, 0.35);
+        spriteMat2.color.lerp(errRed, 0.35);
+        for (const rg of rings) rg.lineMat.color.lerp(errRed, 0.35);
+      } else {
+        spriteMat1.color.lerp(coreCol1, 0.12);
+        spriteMat2.color.lerp(coreCol2, 0.12);
+        for (const rg of rings) rg.lineMat.color.lerp(rg.baseCol, 0.12);
       }
 
+      const brightBoost = st === 'listening' ? 0.18 : st === 'answering' ? 0.14 : 0;
+      spriteMat1.opacity = Math.min(1, 0.86 + audio.level * 0.14 + brightBoost);
+      spriteMat2.opacity = Math.min(0.85, 0.42 + audio.level * 0.35 + brightBoost);
+      nodeMat.size = 0.09 + audio.high * 0.065;
+      nodeMat.opacity = Math.min(1, 0.82 + audio.high * 0.18);
+      latMat.opacity = Math.min(0.75, 0.34 + audio.level * 0.25);
+
+      const speedMult = isPerf ? 0 : st === 'thinking' ? 3.2 : st === 'listening' ? 1.45 + audio.level * 0.8 : 1.0;
+      for (let i = 0; i < rings.length; i++) {
+        const rg = rings[i];
+        rg.group.rotation.z += rg.speed * rg.dir * speedMult;
+        rg.lineMat.opacity = Math.min(1, 0.68 + audio.level * 0.28 + brightBoost);
+        const exScale = 1 + currentExplode * (0.28 + i * 0.11);
+        rg.group.scale.set(exScale, exScale, exScale);
+      }
+
+      if (!isPerf) {
+        latticeGroup.rotation.y += 0.0022 * speedMult;
+        neuralGroup.rotation.y -= 0.0018 * speedMult;
+        dustGroup.rotation.y += 0.001 * speedMult;
+      }
+
+      // 外圍光塵隨高頻音量＋爆炸分解向外擴散
+      const dustExpand = 1 + currentExplode * 0.62 + audio.high * 0.16;
+      for (let i = 0; i < dustCount * 3; i++) {
+        dustPos[i] = dustBase[i] * dustExpand;
+      }
+      dustAttr.needsUpdate = true;
+
       currentExplode += (explodeRef.current - currentExplode) * 0.1;
-      for (const p of parts) {
-        p.mesh.position.copy(p.basePos).addScaledVector(p.explodeVec, currentExplode);
+      const latScale = 1 + currentExplode * 0.45;
+      latticeGroup.scale.set(latScale, latScale, latScale);
+      const neuScale = 1 + currentExplode * 0.52;
+      neuralGroup.scale.set(neuScale, neuScale, neuScale);
+
+      // 鬆手後緩慢回正並恢復自轉
+      if (!dragging && now - lastInteractAtRef.current > 650) {
+        targetRotRef.current.x += (0.16 - targetRotRef.current.x) * 0.035;
+        if (!isPerf) {
+          targetRotRef.current.y += st === 'thinking' ? 0.0055 : 0.0016;
+        }
       }
 
       root.rotation.y += (targetRotRef.current.y - root.rotation.y) * 0.12;
@@ -297,15 +595,16 @@ export function Viewport3D({
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       dom.removeEventListener('wheel', onWheel);
+      for (const d of disposables) d.dispose();
       renderer.dispose();
     };
-  }, []);
+  }, [performanceMode]);
 
   return (
     <div className="jarvis-chamfer jarvis-corner-ticks relative h-full w-full overflow-hidden">
       <div ref={mountRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
 
-      {/* 靜態／輕量級全息同心刻度環與掃描線 */}
+      {/* 全息同心刻度環與掃描線 */}
       <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
         <svg
           viewBox="0 0 300 300"
@@ -325,9 +624,9 @@ export function Viewport3D({
         )}
       </div>
 
-      <div className="pointer-events-none absolute left-3 top-3 flex items-center gap-2 rounded border border-cyan-500/30 bg-slate-950/80 px-2.5 py-1 text-[11px] text-cyan-200 jarvis-font-mono">
+      <div className="jarvis-font-mono pointer-events-none absolute left-3 top-3 flex items-center gap-2 rounded border border-cyan-500/30 bg-slate-950/80 px-2.5 py-1 text-[11px] text-cyan-200">
         <span className="inline-block h-2 w-2 rounded-full bg-cyan-400" />
-        <span>{headerBadge || '3D 核心全息投影台'} · {explodeTarget > 0.5 ? '已爆炸分解' : '已合體'}</span>
+        <span>{headerBadge || '全息神經核心投影台'} · {explodeTarget > 0.5 ? '已爆炸分解' : '已合體'}</span>
       </div>
 
       {hasDataVisual && onSwitchToData && (

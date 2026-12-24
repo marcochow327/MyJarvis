@@ -27,8 +27,14 @@ interface SettingsModalProps {
   onToggleAutoPlay: () => void;
   onToggleMuted: () => void;
   ttsStatus: TTSStatus;
-  ttsMode: 'auto' | 'sapi_hk' | 'cosyvoice';
-  onSelectTtsMode: (mode: 'auto' | 'sapi_hk' | 'cosyvoice') => void;
+  ttsMode: 'auto' | 'edge_hk' | 'gemini_tts' | 'cosyvoice' | 'sapi_hk';
+  onSelectTtsMode: (mode: 'auto' | 'edge_hk' | 'gemini_tts' | 'cosyvoice' | 'sapi_hk') => void;
+  ttsEdgeVoice: string;
+  ttsGeminiVoice: string;
+  ttsSapiVoice: string;
+  onSelectEdgeVoice: (voice: string) => void;
+  onSelectGeminiVoice: (voice: string) => void;
+  onSelectSapiVoice: (voice: string) => void;
   onTestCantoneseTTS: () => void;
   webSearchEnabled: boolean;
   onToggleWebSearch: () => void;
@@ -56,6 +62,12 @@ export function SettingsModal({
   ttsStatus,
   ttsMode,
   onSelectTtsMode,
+  ttsEdgeVoice,
+  ttsGeminiVoice,
+  ttsSapiVoice,
+  onSelectEdgeVoice,
+  onSelectGeminiVoice,
+  onSelectSapiVoice,
   onTestCantoneseTTS,
   webSearchEnabled,
   onToggleWebSearch,
@@ -265,14 +277,59 @@ export function SettingsModal({
                   <label className="text-[11px] text-slate-400">語音引擎模式</label>
                   <select
                     value={ttsMode}
-                    onChange={(e) => onSelectTtsMode(e.target.value as 'auto' | 'sapi_hk' | 'cosyvoice')}
+                    onChange={(e) => onSelectTtsMode(e.target.value as 'auto' | 'edge_hk' | 'gemini_tts' | 'cosyvoice' | 'sapi_hk')}
                     className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 outline-none focus:border-emerald-500"
                   >
-                    <option value="auto">自動（CosyVoice2 GPU 優先，載入中用本機即時粵語）</option>
-                    <option value="sapi_hk">本機即時粵語（zh-HK · 0 VRAM · 零延遲）</option>
-                    <option value="cosyvoice">CosyVoice2 AI 粵語（RTX 3060 GPU）</option>
+                    <option value="sapi_hk">1. Windows 本機即時粵語（預設・最快 · 0 VRAM · 全離線）</option>
+                    <option value="gemini_tts">2. Gemini 3.8 Flash-Lite TTS（更自然粵語人設 · 0 VRAM）</option>
+                    <option value="edge_hk">3. Edge Neural 廣東話（0 VRAM · 免費）</option>
+                    <option value="cosyvoice">4. CosyVoice2 本機 AI 粵語（RTX 3060 GPU · 全離線）</option>
+                    <option value="auto">自動切換</option>
                   </select>
                 </div>
+                {ttsMode === 'sapi_hk' && (
+                  <div className="space-y-1">
+                    <label className="text-[11px] text-slate-400">Windows 本機粵語聲線</label>
+                    <select
+                      value={ttsSapiVoice}
+                      onChange={(e) => onSelectSapiVoice(e.target.value)}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 outline-none focus:border-emerald-500"
+                    >
+                      <option value="Danny">Microsoft Danny（香港男聲・Windows OneCore）</option>
+                      <option value="Tracy">Microsoft Tracy（香港女聲・Windows OneCore）</option>
+                      <option value="Tracy Desktop">Microsoft Tracy Desktop（香港女聲・傳統 SAPI5）</option>
+                    </select>
+                  </div>
+                )}
+                {(ttsMode === 'edge_hk' || ttsMode === 'auto') && (
+                  <div className="space-y-1">
+                    <label className="text-[11px] text-slate-400">Edge 香港廣東話聲線</label>
+                    <select
+                      value={ttsEdgeVoice}
+                      onChange={(e) => onSelectEdgeVoice(e.target.value)}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 outline-none focus:border-emerald-500"
+                    >
+                      <option value="zh-HK-WanLungNeural">zh-HK-WanLungNeural（香港男聲・沉穩 Jarvis）</option>
+                      <option value="zh-HK-HiuGaaiNeural">zh-HK-HiuGaaiNeural（香港女聲・親切自然）</option>
+                      <option value="zh-HK-HiuMaanNeural">zh-HK-HiuMaanNeural（香港女聲・清晰標準）</option>
+                    </select>
+                  </div>
+                )}
+                {ttsMode === 'gemini_tts' && (
+                  <div className="space-y-1">
+                    <label className="text-[11px] text-slate-400">Gemini 3.8 TTS 聲線</label>
+                    <select
+                      value={ttsGeminiVoice}
+                      onChange={(e) => onSelectGeminiVoice(e.target.value)}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 outline-none focus:border-emerald-500"
+                    >
+                      <option value="Charon">Charon（沉穩男聲 Jarvis）</option>
+                      <option value="Fenrir">Fenrir（磁性男聲）</option>
+                      <option value="Kore">Kore（自然女聲）</option>
+                      <option value="Aoede">Aoede（柔和女聲）</option>
+                    </select>
+                  </div>
+                )}
                 <div className="flex items-center justify-between">
                   <span className="text-slate-300">回答後自動朗讀廣東話</span>
                   <button
@@ -300,9 +357,13 @@ export function SettingsModal({
                 <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2 text-[11px] text-slate-400">
                   目前狀態：
                   {ttsStatus.ready
-                    ? ttsStatus.engine === 'sapi_hk'
-                      ? `本機即時粵語就緒（${ttsStatus.sapi_hk_voice || 'zh-HK'}）`
-                      : `CosyVoice2 就緒（${ttsStatus.device || 'cuda'}）`
+                    ? ttsStatus.engine === 'edge_hk'
+                      ? `Edge 粵語就緒（${ttsStatus.edge_voice || 'zh-HK-WanLungNeural'}）`
+                      : ttsStatus.engine === 'gemini_tts'
+                        ? `Gemini 3.8 TTS 就緒（${ttsStatus.gemini_voice || 'Charon'}）`
+                        : ttsStatus.engine === 'sapi_hk'
+                          ? `本機即時粵語就緒（${ttsStatus.sapi_hk_voice || 'zh-HK'}）`
+                          : `CosyVoice2 就緒（${ttsStatus.device || 'cuda'}）`
                     : ttsStatus.error || '文字模式'}
                 </div>
                 <button

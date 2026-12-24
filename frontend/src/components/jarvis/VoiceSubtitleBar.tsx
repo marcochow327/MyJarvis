@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Mic, Square, Volume2, VolumeX } from 'lucide-react';
+import type { AudioReactiveController } from './audioReactive';
 import type { JarvisVisualState, TTSStatus } from './types';
 
 interface VoiceSubtitleBarProps {
@@ -12,6 +13,7 @@ interface VoiceSubtitleBarProps {
   ttsMuted: boolean;
   visualState?: JarvisVisualState;
   performanceMode?: boolean;
+  audioController?: AudioReactiveController | null;
   onToggleMuted: () => void;
   onStartTalk: () => void;
   onStopTalk: () => void;
@@ -28,6 +30,7 @@ export function VoiceSubtitleBar({
   ttsMuted,
   visualState = 'idle',
   performanceMode = false,
+  audioController = null,
   onToggleMuted,
   onStartTalk,
   onStopTalk,
@@ -96,13 +99,27 @@ export function VoiceSubtitleBar({
       let raf = 0;
       const drawSynth = () => {
         raf = requestAnimationFrame(drawSynth);
-        const t = performance.now() * 0.008;
         ctx.clearRect(0, 0, canvas.width, canvas.height);
+        const snap = audioController?.state;
+        if (snap && snap.source === 'tts' && snap.timeDomain) {
+          ctx.strokeStyle = '#cffafe';
+          ctx.lineWidth = 2.0;
+          ctx.beginPath();
+          const slice = canvas.width / snap.timeDomain.length;
+          for (let i = 0; i < snap.timeDomain.length; i++) {
+            const y = (snap.timeDomain[i] / 128.0) * (canvas.height / 2);
+            if (i === 0) ctx.moveTo(0, y);
+            else ctx.lineTo(i * slice, y);
+          }
+          ctx.stroke();
+          return;
+        }
+        const t = performance.now() * 0.008;
         ctx.strokeStyle = visualState === 'thinking' ? '#f59e0b' : '#cffafe';
         ctx.lineWidth = 1.8;
         ctx.beginPath();
         for (let x = 0; x <= canvas.width; x += 6) {
-          const amp = visualState === 'thinking' ? 5 : 10;
+          const amp = visualState === 'thinking' ? 5 : 4 + (snap?.level ?? 0.3) * 14;
           const y = canvas.height / 2 + Math.sin(x * 0.08 + t) * amp * Math.sin(t * 0.4 + x * 0.02);
           if (x === 0) ctx.moveTo(x, y);
           else ctx.lineTo(x, y);
@@ -120,7 +137,7 @@ export function VoiceSubtitleBar({
     ctx.moveTo(0, canvas.height / 2);
     ctx.lineTo(canvas.width, canvas.height / 2);
     ctx.stroke();
-  }, [recording, stream, visualState, performanceMode]);
+  }, [recording, stream, visualState, performanceMode, audioController]);
 
   const ttsLabel = ttsMuted
     ? '廣東話語音：已靜音'
@@ -129,9 +146,13 @@ export function VoiceSubtitleBar({
       : ttsPhase === 'playing'
         ? '廣東話語音：播放中...'
         : ttsStatus.ready
-          ? ttsStatus.engine === 'sapi_hk'
-            ? '廣東話語音：本機即時粵語 (zh-HK) 就緒'
-            : `廣東話語音：CosyVoice2 (${ttsStatus.device || 'GPU'}) 就緒`
+          ? ttsStatus.engine === 'edge_hk'
+            ? '廣東話語音：Edge 粵語就緒'
+            : ttsStatus.engine === 'gemini_tts'
+              ? '廣東話語音：Gemini 3.8 TTS 就緒'
+              : ttsStatus.engine === 'sapi_hk'
+                ? '廣東話語音：本機即時粵語 (zh-HK) 就緒'
+                : `廣東話語音：CosyVoice2 (${ttsStatus.device || 'GPU'}) 就緒`
           : '文字模式（TTS 載入中／未就緒）';
 
   return (

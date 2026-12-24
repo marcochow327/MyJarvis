@@ -157,12 +157,13 @@ def main() -> int:
     install_console_close_handler(_cleanup_on_exit)
     start_parent_death_watcher(_cleanup_on_exit)
 
-    # 背景預熱 CosyVoice 廣東話 TTS（不阻塞主伺服器啟動）
-    threading.Thread(
-        target=lambda: _TTS.ensure_started(timeout_s=120.0),
-        daemon=True,
-        name="jarvis-prewarm-tts",
-    ).start()
+    # 僅於使用者明確選擇 CosyVoice2 時於背景預熱，避免佔用 ~3GB 顯存
+    if _TTS.get_mode() == "cosyvoice":
+        threading.Thread(
+            target=lambda: _TTS.ensure_started(timeout_s=120.0),
+            daemon=True,
+            name="jarvis-prewarm-tts",
+        ).start()
 
     # 自動載入上次記憶的模型（網上模型不佔本機算力；本機模型於背景載入）
     last_model_id = load_state(cfg).get("last_model_id", "")

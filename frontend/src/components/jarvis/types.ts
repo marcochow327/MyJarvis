@@ -145,9 +145,13 @@ export interface TTSStatus {
   loading?: boolean;
   mode: 'voice' | 'text_only';
   engine: string;
-  tts_mode?: 'auto' | 'sapi_hk' | 'cosyvoice';
+  tts_mode?: 'auto' | 'edge_hk' | 'gemini_tts' | 'cosyvoice' | 'sapi_hk';
   error?: string;
   device?: string;
+  edge_hk_available?: boolean;
+  edge_voice?: string;
+  gemini_tts_available?: boolean;
+  gemini_voice?: string;
   sapi_hk_available?: boolean;
   sapi_hk_voice?: string;
   cosyvoice_ready?: boolean;

@@ -35,12 +35,20 @@ _IMAGE_VIDEO_KEYWORDS = (
     "qwen3vl_32b_minimax",
 )
 
-_CANTONESE_SYSTEM_PROMPT = (
-    "你係 Jarvis，Marco 嘅私人桌面 AI 助理，具備即時聯網搜尋與數據分析能力。"
-    "當系統提供網上搜尋摘要、網頁詳情或即時氣象遙測資料時，請直接根據該等最新資料作答，切勿自稱離線或無法上網。"
-    "請一律使用簡潔、自然地道嘅繁體中文（香港廣東話或香港書面語）回覆，絕對唔可以用簡體中文；"
-    "如有比較、統計或預報數據，請先用 2 至 3 句講重點，必要時再附簡潔 Markdown 表格，方便中央全息介面自動投影圖表。"
-)
+def _build_cantonese_system_prompt(is_first_turn: bool) -> str:
+    base = (
+        "你係 Jarvis，具備即時聯網搜尋與數據分析能力嘅私人桌面 AI 助理。"
+        "當系統提供網上搜尋摘要、網頁詳情或即時氣象遙測資料時，請直接根據最新資料作答，切勿自稱離線或無法上網。"
+        "請一律使用簡潔、自然地道嘅繁體中文（香港廣東話口語或書面語）回覆，絕對唔可以用簡體中文，語氣自然唔好機械式；"
+        "如有比較、統計或預報數據，先用 1 至 2 句講重點，必要時再附簡潔 Markdown 表格。"
+    )
+    if is_first_turn:
+        return base + "用戶叫 Marco，今次係本輪對話第一次互動，可以自然稱呼一次「Marco」（無須過度客套）。"
+    return base + "對話已經進行中，請直接自然回答問題，唔好再喺開頭重複叫「Marco」或者再次打招呼。"
+
+
+def _strip_redundant_name_prefix(text: str) -> str:
+    return re.sub(r"^(?:你好[，,\s]*)?Marco[，,：:！!\s]+", "", text or "", flags=re.I).lstrip()
 
 
 def _format_gb(size_bytes: int) -> float:
@@ -554,14 +562,16 @@ class ModelManager:
         if not self._active_model:
             raise RuntimeError("目前未載入任何模型，請先於上方下拉選單選擇網上模型或本機模型。")
 
+        is_first_turn = not any(m.get("role") == "assistant" for m in messages)
+        sys_prompt = _build_cantonese_system_prompt(is_first_turn)
         payload_msgs = list(messages)
         if inject_cantonese_prompt:
             if not payload_msgs or payload_msgs[0].get("role") != "system":
-                payload_msgs.insert(0, {"role": "system", "content": _CANTONESE_SYSTEM_PROMPT})
+                payload_msgs.insert(0, {"role": "system", "content": sys_prompt})
             else:
                 payload_msgs[0] = {
                     **payload_msgs[0],
-                    "content": _CANTONESE_SYSTEM_PROMPT + "\n" + str(payload_msgs[0].get("content", "")),
+                    "content": sys_prompt + "\n" + str(payload_msgs[0].get("content", "")),
                 }
 
         src = self._active_model.get("source")
@@ -570,14 +580,21 @@ class ModelManager:
                 raise RuntimeError("Chrome 橋接服務未就緒")
             provider = str(self._active_model.get("provider", "gemini"))
             last_user = next((str(m["content"]) for m in reversed(messages) if m.get("role") == "user"), "").strip()
-            full_prompt = (
-                f"請以簡短繁體中文（香港廣東話，2至3句重點回覆）回答；如有數據可附圖表或表格：{last_user}"
-                if inject_cantonese_prompt
-                else last_user
-            )
+            if inject_cantonese_prompt:
+                prefix = (
+                    "請以簡短繁體中文（香港廣東話，2至3句重點回覆）回答；如有數據可附圖表或表格："
+                    if is_first_turn
+                    else "直接自然簡短繁體中文（香港廣東話）回答，無須再重複稱呼名字："
+                )
+                full_prompt = f"{prefix}{last_user}"
+            else:
+                full_prompt = last_user
             bridge_res = await web_bridge.ask(provider, full_prompt)
+            out_txt = self.to_traditional_hk(bridge_res["reply"])
+            if not is_first_turn:
+                out_txt = _strip_redundant_name_prefix(out_txt)
             return {
-                "choices": [{"message": {"role": "assistant", "content": self.to_traditional_hk(bridge_res["reply"])}}],
+                "choices": [{"message": {"role": "assistant", "content": out_txt}}],
                 "raw_text": self.to_traditional_hk(bridge_res.get("raw_text", "")),
                 "dom_visuals": bridge_res.get("visuals", []),
             }
@@ -586,7 +603,10 @@ class ModelManager:
             from ultron.jarvis_desktop.cloud_models import chat_with_cloud_provider
 
             reply = await chat_with_cloud_provider(self._active_model["id"], payload_msgs, self._cfg)
-            return {"choices": [{"message": {"role": "assistant", "content": self.to_traditional_hk(reply)}}]}
+            out_txt = self.to_traditional_hk(reply)
+            if not is_first_turn:
+                out_txt = _strip_redundant_name_prefix(out_txt)
+            return {"choices": [{"message": {"role": "assistant", "content": out_txt}}]}
 
         url = self._active_model["endpoint_url"]
         body = {
@@ -605,5 +625,8 @@ class ModelManager:
         choices = data.get("choices") or []
         if choices and isinstance(choices[0].get("message"), dict):
             raw = choices[0]["message"].get("content", "")
-            choices[0]["message"]["content"] = self.to_traditional_hk(raw)
+            out_txt = self.to_traditional_hk(raw)
+            if not is_first_turn:
+                out_txt = _strip_redundant_name_prefix(out_txt)
+            choices[0]["message"]["content"] = out_txt
         return data

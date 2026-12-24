@@ -18,8 +18,10 @@ import {
   Zap,
 } from 'lucide-react';
 import { AgentTelemetryView } from '../components/jarvis/AgentTelemetryView';
+import { AudioReactiveController } from '../components/jarvis/audioReactive';
 import { DeckBackdropCanvas } from '../components/jarvis/DeckBackdropCanvas';
 import { HoloVisualHUD } from '../components/jarvis/HoloVisualHUD';
+import { SidebarTelemetryHUD } from '../components/jarvis/SidebarTelemetryHUD';
 import {
   DownloadConfirmModal,
   type DownloadPreview,
@@ -57,34 +59,6 @@ const WORKSPACES: { id: WorkspaceId; label: string; icon: typeof Box }[] = [
   { id: 'models', label: '本機模型管理', icon: Cpu },
   { id: 'logs', label: '指令與 Pilot 紀錄', icon: History },
 ];
-
-function MiniRingGauge({ pct, label, warn = false }: { pct: number; label: string; warn?: boolean }) {
-  const r = 10;
-  const c = 2 * Math.PI * r;
-  const dash = c * Math.max(0, Math.min(1, pct / 100));
-  const stroke = pct >= 90 || warn ? '#f43f5e' : pct >= 80 ? '#f59e0b' : '#22d3ee';
-  return (
-    <div className="flex items-center gap-1.5">
-      <svg width="26" height="26" viewBox="0 0 26 26" className="shrink-0">
-        <circle cx="13" cy="13" r={r} fill="none" stroke="rgba(30,41,59,0.9)" strokeWidth="2.5" />
-        <circle
-          cx="13"
-          cy="13"
-          r={r}
-          fill="none"
-          stroke={stroke}
-          strokeWidth="2.5"
-          strokeDasharray={`${dash} ${c}`}
-          transform="rotate(-90 13 13)"
-        />
-      </svg>
-      <div className="leading-tight">
-        <div className="text-[9px] text-slate-400">{label}</div>
-        <div className="jarvis-font-mono text-[11px] font-semibold text-slate-100">{Math.round(pct)}%</div>
-      </div>
-    </div>
-  );
-}
 
 const STATE_LABEL: Record<JarvisVisualState, { text: string; dot: string; pill: string }> = {
   idle: { text: '待機中', dot: 'bg-cyan-400', pill: 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200' },
@@ -141,11 +115,18 @@ export function JarvisWorkspacePage() {
   const [selectedMicLabel, setSelectedMicLabel] = useState(() => localStorage.getItem('jarvis_mic_label') || '系統預設');
   const [ttsAutoPlay, setTtsAutoPlay] = useState(() => localStorage.getItem('jarvis_tts_autoplay') !== 'false');
   const [ttsMuted, setTtsMuted] = useState(() => localStorage.getItem('jarvis_tts_muted') === 'true');
-  const [ttsMode, setTtsMode] = useState<'auto' | 'sapi_hk' | 'cosyvoice'>('auto');
+  const [ttsMode, setTtsMode] = useState<'auto' | 'edge_hk' | 'gemini_tts' | 'cosyvoice' | 'sapi_hk'>('sapi_hk');
+  const [ttsEdgeVoice, setTtsEdgeVoice] = useState('zh-HK-WanLungNeural');
+  const [ttsGeminiVoice, setTtsGeminiVoice] = useState('Charon');
+  const [ttsSapiVoice, setTtsSapiVoice] = useState('Danny');
   const [ttsPhase, setTtsPhase] = useState<'idle' | 'synthesizing' | 'playing'>('idle');
   const [visualHistory, setVisualHistory] = useState<HoloVisual[]>([]);
   const [activeVisual, setActiveVisual] = useState<HoloVisual | null>(null);
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
+  const audioCtrlRef = useRef<AudioReactiveController | null>(null);
+  if (!audioCtrlRef.current) {
+    audioCtrlRef.current = new AudioReactiveController();
+  }
   const [webSearchEnabled, setWebSearchEnabled] = useState(true);
   const [folderRules, setFolderRules] = useState<FolderRule[]>([]);
   const [cloudProviders, setCloudProviders] = useState<CloudProviderItem[]>([]);
@@ -170,7 +151,12 @@ export function JarvisWorkspacePage() {
     if (typeof p.selected_mic_label === 'string') setSelectedMicLabel(p.selected_mic_label);
     if (typeof p.tts_auto_play === 'boolean') setTtsAutoPlay(p.tts_auto_play);
     if (typeof p.tts_muted === 'boolean') setTtsMuted(p.tts_muted);
-    if (typeof p.tts_mode === 'string') setTtsMode(p.tts_mode as 'auto' | 'sapi_hk' | 'cosyvoice');
+    if (typeof p.tts_mode === 'string') {
+      setTtsMode(p.tts_mode as 'auto' | 'edge_hk' | 'gemini_tts' | 'cosyvoice' | 'sapi_hk');
+    }
+    if (typeof p.tts_edge_voice === 'string') setTtsEdgeVoice(p.tts_edge_voice);
+    if (typeof p.tts_gemini_voice === 'string') setTtsGeminiVoice(p.tts_gemini_voice);
+    if (typeof p.tts_sapi_voice === 'string') setTtsSapiVoice(p.tts_sapi_voice);
     if (typeof p.web_search_enabled === 'boolean') setWebSearchEnabled(p.web_search_enabled);
     if (typeof p.performance_mode === 'boolean') setPerformanceMode(p.performance_mode);
     if (typeof p.workspace === 'string') setWorkspace(p.workspace as WorkspaceId);
@@ -182,6 +168,26 @@ export function JarvisWorkspacePage() {
     const onChange = (e: MediaQueryListEvent) => setPrefersReducedMotion(e.matches);
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    const ctrl = audioCtrlRef.current;
+    if (!ctrl) return;
+    if (recording && micOn && micStream) {
+      ctrl.attachMic(micStream);
+    } else {
+      ctrl.detachMic();
+    }
+  }, [recording, micOn, micStream]);
+
+  useEffect(() => {
+    audioCtrlRef.current?.setTextSimActive(answeringPulse && ttsPhase !== 'playing');
+  }, [answeringPulse, ttsPhase]);
+
+  useEffect(() => {
+    return () => {
+      audioCtrlRef.current?.dispose();
+    };
   }, []);
 
   const triggerError = useCallback((msg: string) => {
@@ -345,13 +351,16 @@ export function JarvisWorkspacePage() {
       const url = URL.createObjectURL(blob);
       const audio = new Audio(url);
       activeAudioRef.current = audio;
+      audioCtrlRef.current?.attachTtsAudio(audio);
       setTtsPhase('playing');
       audio.onended = () => {
+        audioCtrlRef.current?.detachTtsAudio();
         URL.revokeObjectURL(url);
         if (activeAudioRef.current === audio) activeAudioRef.current = null;
         setTtsPhase('idle');
       };
       audio.onerror = () => {
+        audioCtrlRef.current?.detachTtsAudio();
         URL.revokeObjectURL(url);
         setTtsPhase('idle');
       };
@@ -530,6 +539,9 @@ export function JarvisWorkspacePage() {
     if (r.ok) setCheckReport(await r.json());
   }, []);
 
+  const handleGestureExplode = useCallback(() => setExplodeTarget(1), []);
+  const handleGestureAssemble = useCallback(() => setExplodeTarget(0), []);
+
   const toggleVoiceDisabled = useCallback(() => {
     const nextMuted = !ttsMuted;
     if (nextMuted && activeAudioRef.current) {
@@ -668,26 +680,6 @@ export function JarvisWorkspacePage() {
             </select>
           </div>
 
-          <div className="hidden items-center gap-3 rounded border border-cyan-500/20 bg-slate-950/70 px-2.5 py-1 xl:flex">
-            <MiniRingGauge pct={metrics?.cpu ?? 0} label="CPU" />
-            <MiniRingGauge pct={metrics?.ram ?? 0} label="RAM" />
-            <MiniRingGauge pct={metrics?.gpu ?? 0} label="GPU" />
-            <div className="leading-tight">
-              <div className="flex items-center justify-between gap-2 text-[9px] text-slate-400">
-                <span>VRAM</span>
-                <span className={`jarvis-font-mono font-semibold ${vramCrit ? 'text-rose-400' : vramWarn ? 'text-amber-300' : 'text-cyan-300'}`}>
-                  {metrics?.vram_used_mib ?? 0}/{metrics?.vram_total_mib ?? 0} MiB
-                </span>
-              </div>
-              <div className="mt-1 h-1.5 w-24 overflow-hidden rounded-full bg-slate-800">
-                <div
-                  className={`h-full transition-all ${vramCrit ? 'bg-rose-500' : vramWarn ? 'bg-amber-400' : 'bg-cyan-400'}`}
-                  style={{ width: `${Math.min(100, Math.round(vramRatio * 100))}%` }}
-                />
-              </div>
-            </div>
-          </div>
-
           <button
             type="button"
             onClick={() => {
@@ -814,9 +806,9 @@ export function JarvisWorkspacePage() {
 
       {/* 主工作區：左欄切換 + 中央檢視 + 右側 AI 助理 */}
       <div className="relative z-10 grid min-h-0 flex-1 grid-cols-12 gap-2.5">
-        {/* 左側：工作區切換 + Webcam 手勢小窗 */}
-        <aside className="col-span-2 flex min-h-0 flex-col justify-between gap-2.5">
-          <div className="jarvis-chamfer jarvis-corner-ticks flex flex-col gap-1 p-2.5">
+        {/* 左側：工作區切換 + 未來感遙測 HUD + Webcam 手勢小窗 */}
+        <aside className="col-span-2 flex min-h-0 flex-col gap-2.5">
+          <div className="jarvis-chamfer jarvis-corner-ticks shrink-0 flex flex-col gap-1 p-2.5">
             <div className="jarvis-font-mono mb-1 text-[10px] font-semibold uppercase tracking-widest text-cyan-400/75">
               工作區切換
             </div>
@@ -841,17 +833,13 @@ export function JarvisWorkspacePage() {
             })}
           </div>
 
-          <div className="jarvis-chamfer jarvis-corner-ticks flex flex-col gap-1.5 p-2.5 text-[11px]">
-            <div className="jarvis-font-mono font-semibold text-cyan-300">agent-hud 即時監控</div>
-            <div className="flex justify-between text-slate-300"><span>CPU</span><span className="jarvis-font-mono">{metrics?.cpu ?? 0}%</span></div>
-            <div className="flex justify-between text-slate-300"><span>RAM</span><span className="jarvis-font-mono">{metrics?.ramText ?? '--'}</span></div>
-            <div className="flex justify-between text-slate-300">
-              <span>VRAM</span>
-              <span className={`jarvis-font-mono ${vramCrit ? 'text-rose-400' : vramWarn ? 'text-amber-300' : ''}`}>
-                {metrics?.vram_used_mib ?? 0}/{metrics?.vram_total_mib ?? 0} MiB
-              </span>
-            </div>
-            <div className="flex justify-between text-slate-300"><span>Agent</span><span className="jarvis-font-mono">{agents.filter((a) => a.status === 'working').length} 執行中 / {agents.length}</span></div>
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <SidebarTelemetryHUD
+              metrics={metrics}
+              agents={agents}
+              performanceMode={effectivePerfMode}
+              onOpenAgentsWorkspace={() => setWorkspace('agents')}
+            />
           </div>
 
           <WebcamGesturePiP
@@ -860,8 +848,8 @@ export function JarvisWorkspacePage() {
             onToggleCamera={() => setCameraOn((v) => !v)}
             onToggleMic={() => setMicOn((v) => !v)}
             onGestureRotate={handleGestureRotate}
-            onGestureExplode={() => setExplodeTarget(1)}
-            onGestureAssemble={() => setExplodeTarget(0)}
+            onGestureExplode={handleGestureExplode}
+            onGestureAssemble={handleGestureAssemble}
             onGestureWaveWorkspace={handleGestureWaveWorkspace}
           />
         </aside>
@@ -885,6 +873,8 @@ export function JarvisWorkspacePage() {
                 rotateDelta={rotateDelta}
                 visualState={visualState}
                 performanceMode={effectivePerfMode}
+                audioController={audioCtrlRef.current}
+                micEnabled={micOn}
                 headerBadge="全息指揮艙 // 核心投影台"
                 hasDataVisual={Boolean(activeVisual)}
                 onSwitchToData={() => setDeckSubView('data')}
@@ -904,6 +894,8 @@ export function JarvisWorkspacePage() {
               rotateDelta={rotateDelta}
               visualState={visualState}
               performanceMode={effectivePerfMode}
+              audioController={audioCtrlRef.current}
+              micEnabled={micOn}
               onExplode={() => setExplodeTarget(1)}
               onAssemble={() => setExplodeTarget(0)}
               onRotateStep={() => setRotateDelta((p) => ({ dx: 0.9, dy: 0.1, seq: p.seq + 1 }))}
@@ -1058,6 +1050,7 @@ export function JarvisWorkspacePage() {
         ttsMuted={ttsMuted}
         visualState={visualState}
         performanceMode={effectivePerfMode}
+        audioController={audioCtrlRef.current}
         onToggleMuted={toggleVoiceDisabled}
         onStartTalk={() => void handleStartTalk()}
         onStopTalk={() => void handleStopTalk()}
@@ -1109,6 +1102,33 @@ export function JarvisWorkspacePage() {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ tts_mode: mode }),
+          }).then(() => refreshState());
+        }}
+        ttsEdgeVoice={ttsEdgeVoice}
+        ttsGeminiVoice={ttsGeminiVoice}
+        ttsSapiVoice={ttsSapiVoice}
+        onSelectEdgeVoice={(voice) => {
+          setTtsEdgeVoice(voice);
+          void fetch('/api/jarvis/preferences', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ tts_edge_voice: voice }),
+          }).then(() => refreshState());
+        }}
+        onSelectGeminiVoice={(voice) => {
+          setTtsGeminiVoice(voice);
+          void fetch('/api/jarvis/preferences', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ tts_gemini_voice: voice }),
+          }).then(() => refreshState());
+        }}
+        onSelectSapiVoice={(voice) => {
+          setTtsSapiVoice(voice);
+          void fetch('/api/jarvis/preferences', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ tts_sapi_voice: voice }),
           }).then(() => refreshState());
         }}
         onTestCantoneseTTS={() => void playCantoneseTTS('你好 Marco，廣東話語音回饋已經正常運作。', true)}

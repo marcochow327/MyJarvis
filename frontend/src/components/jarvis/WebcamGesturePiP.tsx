@@ -41,6 +41,29 @@ export function WebcamGesturePiP({
   const lastPinchRef = useRef<{ x: number; y: number } | null>(null);
   const lastCooldownRef = useRef<number>(0);
   const palmHistoryRef = useRef<number[]>([]);
+  const lastLabelRef = useRef<string>('無');
+  const callbacksRef = useRef({
+    onGestureRotate,
+    onGestureExplode,
+    onGestureAssemble,
+    onGestureWaveWorkspace,
+  });
+
+  useEffect(() => {
+    callbacksRef.current = {
+      onGestureRotate,
+      onGestureExplode,
+      onGestureAssemble,
+      onGestureWaveWorkspace,
+    };
+  }, [onGestureRotate, onGestureExplode, onGestureAssemble, onGestureWaveWorkspace]);
+
+  const updateLabel = (next: string) => {
+    if (lastLabelRef.current !== next) {
+      lastLabelRef.current = next;
+      setGestureLabel(next);
+    }
+  };
 
   useEffect(() => {
     if (!cameraOn) {
@@ -81,26 +104,44 @@ export function WebcamGesturePiP({
         await video.play();
 
         const vision = await FilesetResolver.forVisionTasks('/mediapipe/wasm');
-        landmarker = await HandLandmarker.createFromOptions(vision, {
-          baseOptions: {
-            modelAssetPath: '/mediapipe/hand_landmarker.task',
-            delegate: 'GPU',
-          },
-          runningMode: 'VIDEO',
-          numHands: 1,
-        });
+        try {
+          landmarker = await HandLandmarker.createFromOptions(vision, {
+            baseOptions: {
+              modelAssetPath: '/mediapipe/hand_landmarker.task',
+              delegate: 'GPU',
+            },
+            runningMode: 'VIDEO',
+            numHands: 1,
+          });
+        } catch {
+          landmarker = await HandLandmarker.createFromOptions(vision, {
+            baseOptions: {
+              modelAssetPath: '/mediapipe/hand_landmarker.task',
+              delegate: 'CPU',
+            },
+            runningMode: 'VIDEO',
+            numHands: 1,
+          });
+        }
         if (cancelled) return;
         setStatusText('手勢追蹤運行中（本機）');
 
+        let lastVideoTime = -1;
+        let lastDetectAt = 0;
         const loop = () => {
           if (cancelled) return;
           const v = videoRef.current;
           const c = canvasRef.current;
-          if (v && c && landmarker && v.readyState >= 2) {
-            c.width = v.videoWidth || 320;
-            c.height = v.videoHeight || 240;
+          const nowPerf = performance.now();
+          if (v && c && landmarker && v.readyState >= 2 && v.currentTime !== lastVideoTime && nowPerf - lastDetectAt >= 55) {
+            lastVideoTime = v.currentTime;
+            lastDetectAt = nowPerf;
+            const vw = v.videoWidth || 320;
+            const vh = v.videoHeight || 240;
+            if (c.width !== vw) c.width = vw;
+            if (c.height !== vh) c.height = vh;
             const ctx = c.getContext('2d');
-            const res = landmarker.detectForVideo(v, performance.now());
+            const res = landmarker.detectForVideo(v, nowPerf);
             if (ctx) {
               ctx.clearRect(0, 0, c.width, c.height);
               const lm = res.landmarks?.[0];
@@ -140,11 +181,11 @@ export function WebcamGesturePiP({
                     : 0;
 
                 if (pinchDist < 0.06) {
-                  setGestureLabel('捏合旋轉');
+                  updateLabel('捏合旋轉');
                   if (lastPinchRef.current) {
                     const dx = (lm[8].x - lastPinchRef.current.x) * -4.5;
                     const dy = (lm[8].y - lastPinchRef.current.y) * 3.5;
-                    onGestureRotate(dx, dy);
+                    callbacksRef.current.onGestureRotate(dx, dy);
                   }
                   lastPinchRef.current = { x: lm[8].x, y: lm[8].y };
                 } else {
@@ -153,24 +194,24 @@ export function WebcamGesturePiP({
                     if (waveSpan > 0.22 && extended >= 3) {
                       lastCooldownRef.current = now;
                       palmHistoryRef.current = [];
-                      setGestureLabel('揮手切換工作區');
-                      onGestureWaveWorkspace();
+                      updateLabel('揮手切換工作區');
+                      callbacksRef.current.onGestureWaveWorkspace();
                     } else if (extended === 4) {
                       lastCooldownRef.current = now;
-                      setGestureLabel('張開爆炸分解');
-                      onGestureExplode();
+                      updateLabel('張開爆炸分解');
+                      callbacksRef.current.onGestureExplode();
                     } else if (extended === 0) {
                       lastCooldownRef.current = now;
-                      setGestureLabel('握拳合體');
-                      onGestureAssemble();
+                      updateLabel('握拳合體');
+                      callbacksRef.current.onGestureAssemble();
                     } else {
-                      setGestureLabel('偵測中');
+                      updateLabel('偵測中');
                     }
                   }
                 }
               } else {
                 lastPinchRef.current = null;
-                setGestureLabel('未偵測到手部');
+                updateLabel('未偵測到手部');
               }
             }
           }
@@ -197,7 +238,7 @@ export function WebcamGesturePiP({
       landmarker?.close();
       stream?.getTracks().forEach((t) => t.stop());
     };
-  }, [cameraOn, retrySeq, onGestureAssemble, onGestureExplode, onGestureRotate, onGestureWaveWorkspace]);
+  }, [cameraOn, retrySeq]);
 
   return (
     <div className="jarvis-chamfer jarvis-corner-ticks flex flex-col gap-2 p-2.5">
