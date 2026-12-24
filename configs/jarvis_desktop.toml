@@ -65,3 +65,7 @@ pinch_threshold = 0.06
 open_palm_threshold = 4
 fist_threshold = 0
 wave_delta_x = 0.18
+
+[hotkeys]
+talk = "ctrl+alt+j"
+emergency = "ctrl+alt+shift+j"

@@ -1,5 +1,6 @@
+import { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Download, ShieldAlert, XCircle } from 'lucide-react';
-import type { PendingAction } from './types';
+import type { PendingAction, PlanPreview } from './types';
 
 export interface DownloadPreview {
   id: string;
@@ -127,6 +128,81 @@ export function SelfCheckModal({
               </div>
             </div>
           ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function PlanPreviewModal({
+  plan,
+  onApprove,
+  onCancel,
+}: {
+  plan: PlanPreview | null;
+  onApprove: (stepIds: string[]) => void;
+  onCancel: () => void;
+}) {
+  const [checked, setChecked] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (!plan) return;
+    const init: Record<string, boolean> = {};
+    for (const s of plan.steps) init[s.step_id] = true;
+    setChecked(init);
+  }, [plan]);
+
+  if (!plan) return null;
+  const selectedIds = plan.steps.filter((s) => checked[s.step_id]).map((s) => s.step_id);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+      <div className="hud-panel-chamfer w-full max-w-xl border border-cyan-500/45 bg-slate-950/95 p-5 shadow-2xl">
+        <div className="flex items-center justify-between gap-3">
+          <h3 className="text-base font-bold text-cyan-200">{plan.title}</h3>
+          <span className="text-xs text-slate-400">共 {plan.steps.length} 項</span>
+        </div>
+        <div className="mt-1 truncate text-xs text-slate-400">目標：{plan.folder}</div>
+        <div className="mt-3 max-h-[50vh] space-y-1.5 overflow-y-auto pr-1">
+          {plan.steps.map((s) => {
+            const name = s.src.split(/[\\/]/).pop() || s.src;
+            return (
+              <label
+                key={s.step_id}
+                className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2 text-xs hover:border-cyan-500/40"
+              >
+                <input
+                  type="checkbox"
+                  checked={!!checked[s.step_id]}
+                  onChange={(e) => setChecked((prev) => ({ ...prev, [s.step_id]: e.target.checked }))}
+                  className="accent-cyan-400"
+                />
+                <span className="truncate text-slate-200">{name}</span>
+                <span className="text-cyan-400">→</span>
+                <span className="truncate font-medium text-cyan-200">{s.label}</span>
+              </label>
+            );
+          })}
+        </div>
+        <p className="mt-3 text-[11px] text-slate-400">
+          每一步都會寫入操作日誌，完成後可一鍵還原。
+        </p>
+        <div className="mt-4 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="rounded-lg border border-slate-700 px-4 py-2 text-xs text-slate-300 hover:bg-slate-800"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            disabled={selectedIds.length === 0}
+            onClick={() => onApprove(selectedIds)}
+            className="rounded-lg bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-40"
+          >
+            批核並執行（{selectedIds.length} 項）
+          </button>
         </div>
       </div>
     </div>

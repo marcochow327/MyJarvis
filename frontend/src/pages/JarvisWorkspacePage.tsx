@@ -8,6 +8,7 @@ import {
   History,
   Maximize2,
   Minimize2,
+  OctagonX,
   Radar,
   Send,
   Settings,
@@ -26,6 +27,7 @@ import {
   DownloadConfirmModal,
   type DownloadPreview,
   PilotConfirmModal,
+  PlanPreviewModal,
   SelfCheckModal,
 } from '../components/jarvis/Modals';
 import {
@@ -43,13 +45,15 @@ import type {
   LocalModelItem,
   ModelsResponse,
   PendingAction,
+  PlanPreview,
+  PrivacyMode,
   TelemetryMetrics,
   TTSStatus,
   WorkspaceId,
 } from '../components/jarvis/types';
 import { Viewport3D } from '../components/jarvis/Viewport3D';
 import { VoiceSubtitleBar } from '../components/jarvis/VoiceSubtitleBar';
-import { WavRecorder } from '../components/jarvis/wavRecorder';
+import { thresholdFromSensitivity, VoiceActivityMonitor, WavRecorder } from '../components/jarvis/wavRecorder';
 import { WebcamGesturePiP } from '../components/jarvis/WebcamGesturePiP';
 
 const WORKSPACES: { id: WorkspaceId; label: string; icon: typeof Box }[] = [
@@ -110,7 +114,20 @@ export function JarvisWorkspacePage() {
   const [checkReport, setCheckReport] = useState<{ ok: boolean; items: { name: string; ok: boolean; detail: string }[] } | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<'audio' | 'cloud' | 'search' | 'folders'>('audio');
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'audio' | 'cloud' | 'search' | 'folders' | 'privacy' | 'memory' | 'routines'>('audio');
+  const [privacyMode, setPrivacyMode] = useState<PrivacyMode>('guarded');
+  const [planPreview, setPlanPreview] = useState<PlanPreview | null>(null);
+  const [continuousMode, setContinuousMode] = useState(() => localStorage.getItem('jarvis_continuous') === 'true');
+  const [bargeIn, setBargeIn] = useState(() => localStorage.getItem('jarvis_barge_in') !== 'false');
+  const [vadSensitivity, setVadSensitivity] = useState(() => Number(localStorage.getItem('jarvis_vad_sens') || '0.5'));
+  const continuousModeRef = useRef(continuousMode);
+  const bargeInRef = useRef(bargeIn);
+  const vadSensitivityRef = useRef(vadSensitivity);
+  useEffect(() => { continuousModeRef.current = continuousMode; }, [continuousMode]);
+  useEffect(() => { bargeInRef.current = bargeIn; }, [bargeIn]);
+  useEffect(() => { vadSensitivityRef.current = vadSensitivity; }, [vadSensitivity]);
+  const handleStartTalkRef = useRef<(opts?: { autoStop?: boolean }) => Promise<void>>(async () => {});
+  const handleStopTalkRef = useRef<() => Promise<void>>(async () => {});
   const [selectedMicId, setSelectedMicId] = useState(() => localStorage.getItem('jarvis_mic_id') || '');
   const [selectedMicLabel, setSelectedMicLabel] = useState(() => localStorage.getItem('jarvis_mic_label') || '系統預設');
   const [ttsAutoPlay, setTtsAutoPlay] = useState(() => localStorage.getItem('jarvis_tts_autoplay') !== 'false');
@@ -160,6 +177,10 @@ export function JarvisWorkspacePage() {
     if (typeof p.web_search_enabled === 'boolean') setWebSearchEnabled(p.web_search_enabled);
     if (typeof p.performance_mode === 'boolean') setPerformanceMode(p.performance_mode);
     if (typeof p.workspace === 'string') setWorkspace(p.workspace as WorkspaceId);
+    if (typeof data.privacy_mode === 'string') setPrivacyMode(data.privacy_mode as PrivacyMode);
+    if (typeof p.continuous_mode === 'boolean') setContinuousMode(p.continuous_mode);
+    if (typeof p.barge_in === 'boolean') setBargeIn(p.barge_in);
+    if (typeof p.vad_sensitivity === 'number') setVadSensitivity(p.vad_sensitivity);
   }, []);
 
   useEffect(() => {
@@ -243,6 +264,104 @@ export function JarvisWorkspacePage() {
     es.addEventListener('web_bridge', (e) => {
       try {
         setWebBridgeStatus(JSON.parse((e as MessageEvent).data));
+      } catch {
+        // ignore
+      }
+    });
+    es.addEventListener('privacy', (e) => {
+      try {
+        const d = JSON.parse((e as MessageEvent).data);
+        if (d.mode) setPrivacyMode(d.mode as PrivacyMode);
+      } catch {
+        // ignore
+      }
+    });
+    es.addEventListener('hotkey', (e) => {
+      try {
+        const d = JSON.parse((e as MessageEvent).data);
+        if (d.action === 'toggle_talk') {
+          if (recorderRef.current && micStream) {
+            void handleStopTalkRef.current();
+          } else {
+            void handleStartTalkRef.current({ autoStop: true });
+          }
+        }
+      } catch {
+        // ignore
+      }
+    });
+    es.addEventListener('emergency_stop', (e) => {
+      try {
+        const d = JSON.parse((e as MessageEvent).data);
+        if (activeAudioRef.current) {
+          activeAudioRef.current.pause();
+          activeAudioRef.current = null;
+        }
+        setTtsPhase('idle');
+        if (recorderRef.current) {
+          try { recorderRef.current.stop(); } catch { /* ignore */ }
+          recorderRef.current = null;
+        }
+        setRecording(false);
+        setMicStream(null);
+        setContinuousMode(false);
+        setPendingAction(null);
+        setPlanPreview(null);
+        triggerError('已緊急停止所有動作');
+        setMessages((prev) => [
+          ...prev,
+          { id: `${Date.now()}-em`, role: 'assistant', text: `🛑 已緊急停止所有動作（已取消 ${d.cancelled ?? 0} 項待確認操作）。` },
+        ]);
+      } catch {
+        // ignore
+      }
+    });
+    es.addEventListener('routine_result', (e) => {
+      try {
+        const d = JSON.parse((e as MessageEvent).data);
+        const rName = d.routine?.name || '例行任務';
+        if (d.error) {
+          setMessages((prev) => [
+            ...prev,
+            { id: `${Date.now()}-rt`, role: 'assistant', text: `〔例行任務：${rName}〕失敗：${d.error}` },
+          ]);
+          return;
+        }
+        const reply = d.reply || '';
+        const enrichedVisual: HoloVisual | null = d.visual
+          ? { ...d.visual, id: `${Date.now()}-rv`, timestamp: new Date().toLocaleTimeString(), source_model: d.model }
+          : null;
+        if (enrichedVisual) {
+          setVisualHistory((prev) => [enrichedVisual, ...prev].slice(0, 8));
+          setActiveVisual(enrichedVisual);
+          setDeckSubView('data');
+          setWorkspace('holo');
+        }
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `${Date.now()}-rt`,
+            role: 'assistant',
+            text: `〔例行任務：${rName}〕\n${reply}`,
+            spoken_text: d.spoken_text || reply,
+            visual: enrichedVisual,
+            model: d.model,
+            elapsed_ms: d.elapsed_ms,
+          },
+        ]);
+      } catch {
+        // ignore
+      }
+    });
+    es.addEventListener('folder_watch', (e) => {
+      try {
+        const d = JSON.parse((e as MessageEvent).data);
+        const files = (d.new_files || []).join(', ');
+        setDoneText(`📂 ${d.path} 有 ${d.count} 個新檔案`);
+        setMessages((prev) => [
+          ...prev,
+          { id: `${Date.now()}-fw`, role: 'assistant', text: `📂 ${d.path} 有 ${d.count} 個新檔案：${files}` },
+        ]);
       } catch {
         // ignore
       }
@@ -358,6 +477,9 @@ export function JarvisWorkspacePage() {
         URL.revokeObjectURL(url);
         if (activeAudioRef.current === audio) activeAudioRef.current = null;
         setTtsPhase('idle');
+        if (continuousModeRef.current && micOn && !pendingAction) {
+          window.setTimeout(() => void handleStartTalkRef.current({ autoStop: true }), 400);
+        }
       };
       audio.onerror = () => {
         audioCtrlRef.current?.detachTtsAudio();
@@ -400,6 +522,13 @@ export function JarvisWorkspacePage() {
         return;
       }
 
+      if (data.kind === 'plan_preview' && data.plan) {
+        setPlanPreview(data.plan);
+        setPlannedText(`等待批核：${data.plan.title}`);
+        setDoneText('未批核前不執行');
+        return;
+      }
+
       if (data.kind === 'whitelist' && data.ui_event) {
         const ev = data.ui_event;
         if (ev.type === 'control_3d') {
@@ -439,6 +568,7 @@ export function JarvisWorkspacePage() {
           visual: enrichedVisual,
           model: data.model,
           elapsed_ms: data.elapsed_ms,
+          route_reason: data.route_reason,
         },
       ]);
       setDoneText(`已回覆（${data.elapsed_ms ?? 0} ms）`);
@@ -447,6 +577,8 @@ export function JarvisWorkspacePage() {
       const toSpeak = data.spoken_text || reply;
       if (toSpeak && !ttsMuted && ttsAutoPlay) {
         void playCantoneseTTS(toSpeak);
+      } else if (continuousModeRef.current && micOn && !pendingAction) {
+        window.setTimeout(() => void handleStartTalkRef.current({ autoStop: true }), 400);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -473,12 +605,42 @@ export function JarvisWorkspacePage() {
     setMessages((prev) => [...prev, { id: `${Date.now()}-p`, role: 'assistant', text: data.reply || '' }]);
   }, [pendingAction]);
 
-  const handleStartTalk = useCallback(async () => {
+  const handleStartTalk = useCallback(async (opts?: { autoStop?: boolean }) => {
     if (!micOn || recording) return;
+    if (activeAudioRef.current) {
+      activeAudioRef.current.pause();
+      activeAudioRef.current = null;
+      audioCtrlRef.current?.detachTtsAudio();
+      setTtsPhase('idle');
+    }
     try {
       const rec = new WavRecorder();
       recorderRef.current = rec;
-      const stream = await rec.start(selectedMicId || undefined);
+      const useAutoStop = opts?.autoStop || continuousModeRef.current;
+      const stream = await rec.start(
+        selectedMicId || undefined,
+        useAutoStop
+          ? {
+              autoStop: {
+                threshold: thresholdFromSensitivity(vadSensitivityRef.current),
+                silenceMs: 1400,
+                noSpeechTimeoutMs: 8000,
+                maxMs: 20000,
+                onAutoStop: (reason) => {
+                  if (reason === 'no_speech') {
+                    try { recorderRef.current?.stop(); } catch { /* ignore */ }
+                    recorderRef.current = null;
+                    setRecording(false);
+                    setMicStream(null);
+                    setDoneText('連續對話已暫停（冇聽到聲音）');
+                  } else {
+                    void handleStopTalkRef.current();
+                  }
+                },
+              },
+            }
+          : undefined,
+      );
       setMicStream(stream);
       setRecording(true);
       setHeardText('正在聆聽廣東話...');
@@ -512,6 +674,29 @@ export function JarvisWorkspacePage() {
       setDoneText(`聽寫失敗：${msg}`);
     }
   }, [recording, sendPrompt]);
+
+  useEffect(() => {
+    handleStartTalkRef.current = handleStartTalk;
+  }, [handleStartTalk]);
+
+  useEffect(() => {
+    handleStopTalkRef.current = handleStopTalk;
+  }, [handleStopTalk]);
+
+  useEffect(() => {
+    if (ttsPhase !== 'playing' || !bargeIn || !micOn || recording) return;
+    const mon = new VoiceActivityMonitor();
+    void mon.start(
+      selectedMicId || undefined,
+      thresholdFromSensitivity(vadSensitivity) + 0.01,
+      300,
+      () => {
+        mon.stop();
+        void handleStartTalkRef.current({ autoStop: true });
+      },
+    );
+    return () => mon.stop();
+  }, [ttsPhase, bargeIn, micOn, recording, selectedMicId, vadSensitivity]);
 
   const handleGestureRotate = useCallback((dx: number, dy: number) => {
     setRotateDelta((p) => ({ dx, dy, seq: p.seq + 1 }));
@@ -614,6 +799,37 @@ export function JarvisWorkspacePage() {
           <button
             type="button"
             onClick={() => {
+              setSettingsInitialTab('privacy');
+              setSettingsOpen(true);
+            }}
+            className={`flex items-center gap-1 rounded border px-2 py-1 text-xs font-medium transition ${
+              privacyMode === 'strict'
+                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+                : privacyMode === 'guarded'
+                  ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200'
+                  : 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+            }`}
+            title="私隱模式（點擊切換）"
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            <span className="hidden xl:inline">
+              {privacyMode === 'strict' ? '純本機' : privacyMode === 'guarded' ? '脫敏' : '標準'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void fetch('/api/jarvis/emergency-stop', { method: 'POST' })}
+            className="flex items-center gap-1 rounded border border-rose-500/60 bg-rose-600/20 px-2 py-1 text-xs font-semibold text-rose-200 hover:bg-rose-600/35"
+            title="緊急停止（Ctrl+Alt+Shift+J）"
+          >
+            <OctagonX className="h-3.5 w-3.5" />
+            <span className="hidden xl:inline">急停</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
               const next = !webSearchEnabled;
               setWebSearchEnabled(next);
               void fetch('/api/jarvis/preferences', {
@@ -683,6 +899,37 @@ export function JarvisWorkspacePage() {
           <button
             type="button"
             onClick={() => {
+              setSettingsInitialTab('privacy');
+              setSettingsOpen(true);
+            }}
+            className={`flex items-center gap-1 rounded border px-2 py-1 text-xs font-medium transition ${
+              privacyMode === 'strict'
+                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+                : privacyMode === 'guarded'
+                  ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200'
+                  : 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+            }`}
+            title="私隱模式（點擊切換）"
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            <span className="hidden xl:inline">
+              {privacyMode === 'strict' ? '純本機' : privacyMode === 'guarded' ? '脫敏' : '標準'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void fetch('/api/jarvis/emergency-stop', { method: 'POST' })}
+            className="flex items-center gap-1 rounded border border-rose-500/60 bg-rose-600/20 px-2 py-1 text-xs font-semibold text-rose-200 hover:bg-rose-600/35"
+            title="緊急停止（Ctrl+Alt+Shift+J）"
+          >
+            <OctagonX className="h-3.5 w-3.5" />
+            <span className="hidden xl:inline">急停</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
               const next = !performanceMode;
               setPerformanceMode(next);
               localStorage.setItem('jarvis_perf_mode', String(next));
@@ -724,6 +971,37 @@ export function JarvisWorkspacePage() {
             <ShieldCheck className="h-3.5 w-3.5" />
             自檢
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSettingsInitialTab('privacy');
+              setSettingsOpen(true);
+            }}
+            className={`flex items-center gap-1 rounded border px-2 py-1 text-xs font-medium transition ${
+              privacyMode === 'strict'
+                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+                : privacyMode === 'guarded'
+                  ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200'
+                  : 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+            }`}
+            title="私隱模式（點擊切換）"
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            <span className="hidden xl:inline">
+              {privacyMode === 'strict' ? '純本機' : privacyMode === 'guarded' ? '脫敏' : '標準'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void fetch('/api/jarvis/emergency-stop', { method: 'POST' })}
+            className="flex items-center gap-1 rounded border border-rose-500/60 bg-rose-600/20 px-2 py-1 text-xs font-semibold text-rose-200 hover:bg-rose-600/35"
+            title="緊急停止（Ctrl+Alt+Shift+J）"
+          >
+            <OctagonX className="h-3.5 w-3.5" />
+            <span className="hidden xl:inline">急停</span>
+          </button>
+
           <button
             type="button"
             onClick={() => {
@@ -982,8 +1260,27 @@ export function JarvisWorkspacePage() {
                 <div className="whitespace-pre-wrap">{m.text}</div>
                 {m.role === 'assistant' && (
                   <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-400">
-                    <span className="jarvis-font-mono">{m.model ? `${m.model} · ${m.elapsed_ms ?? 0} ms` : ''}</span>
+                    <span className="jarvis-font-mono">
+                      {m.model ? `${m.model} · ${m.elapsed_ms ?? 0} ms` : ''}
+                      {m.route_reason ? ` · ${m.route_reason}` : ''}
+                    </span>
                     <div className="flex items-center gap-1">
+                      {m.plan_id && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const r = await fetch(`/api/jarvis/plans/${encodeURIComponent(m.plan_id!)}/undo`, { method: 'POST' });
+                            const d = await r.json().catch(() => ({}));
+                            setMessages((prev) => [
+                              ...prev,
+                              { id: `${Date.now()}-undo`, role: 'assistant', text: `已還原 ${d.restored ?? 0} 項檔案操作（錯誤 ${d.errors ?? 0} 項）。` },
+                            ]);
+                          }}
+                          className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-200 hover:bg-amber-500/20"
+                        >
+                          還原
+                        </button>
+                      )}
                       {m.visual && (
                         <button
                           type="button"
@@ -1178,6 +1475,73 @@ export function JarvisWorkspacePage() {
         }}
         webBridgeStatus={webBridgeStatus}
         initialTab={settingsInitialTab}
+        continuousMode={continuousMode}
+        onToggleContinuous={() => {
+          const next = !continuousMode;
+          setContinuousMode(next);
+          localStorage.setItem('jarvis_continuous', String(next));
+          void fetch('/api/jarvis/preferences', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ continuous_mode: next }),
+          });
+        }}
+        bargeIn={bargeIn}
+        onToggleBargeIn={() => {
+          const next = !bargeIn;
+          setBargeIn(next);
+          localStorage.setItem('jarvis_barge_in', String(next));
+          void fetch('/api/jarvis/preferences', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ barge_in: next }),
+          });
+        }}
+        vadSensitivity={vadSensitivity}
+        onChangeVadSensitivity={(v) => {
+          setVadSensitivity(v);
+          localStorage.setItem('jarvis_vad_sens', String(v));
+          void fetch('/api/jarvis/preferences', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ vad_sensitivity: v }),
+          });
+        }}
+        models={modelsData?.models ?? []}
+        onPrivacyChanged={(m) => setPrivacyMode(m)}
+      />
+
+      <PlanPreviewModal
+        plan={planPreview}
+        onApprove={async (stepIds) => {
+          if (!planPreview) return;
+          const pid = planPreview.plan_id;
+          setPlanPreview(null);
+          setPlannedText('執行多步驟操作中...');
+          const r = await fetch(`/api/jarvis/plans/${encodeURIComponent(pid)}/approve`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ step_ids: stepIds }),
+          });
+          const d = await r.json().catch(() => ({}));
+          setDoneText(`已完成 ${d.done ?? 0} 項，失敗 ${d.errors ?? 0} 項`);
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `${Date.now()}-pl`,
+              role: 'assistant',
+              text: `已完成 ${d.done ?? 0} 項，失敗 ${d.errors ?? 0} 項。`,
+              plan_id: pid,
+            },
+          ]);
+        }}
+        onCancel={async () => {
+          if (!planPreview) return;
+          const pid = planPreview.plan_id;
+          setPlanPreview(null);
+          await fetch(`/api/jarvis/plans/${encodeURIComponent(pid)}/cancel`, { method: 'POST' });
+          setDoneText('已取消多步驟操作');
+        }}
       />
 
       <DownloadConfirmModal

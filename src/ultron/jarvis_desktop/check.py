@@ -122,6 +122,40 @@ def run_all_checks(
             f"dist={dist_idx.is_file()}, wasm={wasm_dir.is_dir()}, hand_landmarker={task_file.is_file()}",
         )
 
+    # 11. 私隱模式
+    from ultron.jarvis_desktop.privacy import get_privacy_mode
+
+    add("私隱模式", True, f"目前模式：{get_privacy_mode(cfg)}")
+
+    # 12. 長期記憶資料庫
+    try:
+        from ultron.jarvis_desktop.memory_store import MemoryStore
+
+        mem_cnt = MemoryStore().count()
+        add("長期記憶資料庫", True, f"SQLite 就緒（目前 {mem_cnt} 條記憶）")
+    except Exception as exc:
+        add("長期記憶資料庫", False, f"SQLite 失敗：{exc}")
+
+    # 13. UI Automation 模組
+    try:
+        import uiautomation as _auto  # noqa: F401
+
+        add("UI Automation 模組", True, "uiautomation 已安裝")
+    except Exception as exc:
+        add("UI Automation 模組", False, f"uiautomation 匯入失敗：{exc}")
+
+    # 14. 全域熱鍵
+    try:
+        from ultron.jarvis_desktop import router as _r
+
+        if getattr(_r, "_HOTKEYS", None) is not None:
+            st = _r._HOTKEYS.status()
+            add("全域熱鍵", True, f"talk={st['talk']['combo']} ({st['talk']['ok']}), emergency={st['emergency']['combo']} ({st['emergency']['ok']})")
+        else:
+            add("全域熱鍵", True, "未啟動（只喺 App 運行時註冊）")
+    except Exception:
+        add("全域熱鍵", True, "未啟動（只喺 App 運行時註冊）")
+
     return {
         "ok": all(r["ok"] for r in results),
         "items": results,

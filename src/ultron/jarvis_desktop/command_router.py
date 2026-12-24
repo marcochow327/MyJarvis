@@ -7,9 +7,11 @@ import re
 import subprocess
 import time
 import uuid
+from pathlib import Path
 from typing import Any
 
 from ultron.jarvis_desktop.config import load_config, resolve_path
+from ultron.jarvis_desktop.quick_actions import match_quick_action
 
 _HIGH_RISK_RE = re.compile(
     r"(刪除|del\b|rm\b|remove|覆寫|overwrite|傳送|發送|send|安裝|install|uninstall|移除|format|格式化|關機|重開機|shutdown)",
@@ -22,8 +24,16 @@ _PILOT_HINT_RE = re.compile(
 
 
 class CommandRouter:
-    def __init__(self, cfg: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        cfg: dict[str, Any] | None = None,
+        *,
+        memory: Any = None,
+        outcomes: Any = None,
+    ) -> None:
         self._cfg = cfg or load_config()
+        self._memory = memory
+        self._outcomes = outcomes
         self._pending: dict[str, dict[str, Any]] = {}
         self._log: list[dict[str, Any]] = []
 
@@ -49,6 +59,95 @@ class CommandRouter:
                 target=q,
                 risk_reason="包含刪除、覆寫、傳送、安裝或系統變更風險，未確認前絕不執行。",
             )
+
+        # 1b. 免 LLM 即時系統快捷指令（<50ms）
+        qa = match_quick_action(q)
+        if qa is not None:
+            label, fn = qa
+            fn()
+            self._record({"kind": "whitelist", "title": label, "status": "done", "detail": q})
+            return {"kind": "whitelist", "reply": f"已{label}。", "ui_event": None}
+
+        # 1c. 跨對話長期記憶指令
+        if self._memory is not None:
+            m_rem = re.match(r"^(?:請)?(?:幫我)?(?:記住|記低|remember)\s*[：:，,\s]*(.+)$", q, re.I)
+            if m_rem:
+                content = m_rem.group(1).strip().strip("。！!")
+                if content:
+                    self._memory.add(content, category="fact", source="voice_or_chat")
+                    self._record({"kind": "whitelist", "title": "新增長期記憶", "status": "done", "detail": content})
+                    return {"kind": "whitelist", "reply": f"好，我記住咗：「{content}」", "ui_event": None}
+            m_fgt = re.match(r"^(?:請)?(?:幫我)?(?:忘記|forget)\s*[：:，,\s]*(.+)$", q, re.I)
+            if m_fgt:
+                target_q = m_fgt.group(1).strip().strip("。！!")
+                cnt = self._memory.forget_matching(target_q)
+                self._record({"kind": "whitelist", "title": "刪除長期記憶", "status": "done", "detail": f"{target_q} ({cnt})"})
+                if cnt > 0:
+                    return {"kind": "whitelist", "reply": f"已經忘記 {cnt} 條同「{target_q}」相關嘅記憶。", "ui_event": None}
+                return {"kind": "whitelist", "reply": "我記憶入面搵唔到相關內容。", "ui_event": None}
+            if any(k in q for k in ("你記得我乜", "你記得啲咩", "我嘅記憶")):
+                items = self._memory.list(limit=15)
+                if not items:
+                    return {"kind": "whitelist", "reply": "暫時未有記憶。", "ui_event": None}
+                lines = [f"{i + 1}. {it['text']}" for i, it in enumerate(items)]
+                return {"kind": "whitelist", "reply": "我而家記得：\n" + "\n".join(lines), "ui_event": None}
+
+        # 1d. 多步驟資料夾整理預覽（Plan → Approve → Undo）
+        if self._outcomes is not None and "整理" in q and any(k in low for k in ("資料夾", "folder", "下載", "downloads")):
+            folder_path: str | None = None
+            m_win = re.search(r"([A-Za-z]:\\[^\s「」\"]+|[A-Za-z]:/[^\s「」\"]+)", q)
+            if m_win:
+                folder_path = m_win.group(1)
+            elif "下載" in q or "downloads" in low:
+                folder_path = str(Path.home() / "Downloads")
+            else:
+                wl_folders = self._cfg.get("commands", {}).get("whitelist", {}).get("folders", [])
+                for f in wl_folders:
+                    p = resolve_path(f)
+                    if p.name.lower() in low:
+                        folder_path = str(p)
+                        break
+            if not folder_path:
+                return {"kind": "whitelist", "reply": "請講清楚要整理邊個資料夾路徑（例如「整理下載資料夾」）。", "ui_event": None}
+            try:
+                plan = self._outcomes.build_organize_plan(folder_path)
+                self._record({"kind": "plan", "title": plan["title"], "status": "preview", "detail": f"{len(plan['steps'])} 步"})
+                return {"kind": "plan_preview", "plan": plan}
+            except (PermissionError, ValueError) as exc:
+                return {"kind": "whitelist", "reply": str(exc), "ui_event": None}
+
+        # 1e. Windows UI Automation 列出控制項 / 確認點擊
+        if "列出" in q and any(k in low for k in ("按鈕", "控制項", "buttons")):
+            from ultron.jarvis_desktop import uia_tools
+
+            m_hint = re.search(r"列出\s*(.+?)\s*(?:嘅|的)\s*(?:按鈕|控制項|buttons)", q, re.I)
+            hint = m_hint.group(1).strip() if m_hint else None
+            try:
+                ctrls = uia_tools.list_controls(hint)
+                if not ctrls:
+                    return {"kind": "whitelist", "reply": "該視窗未搵到可操作嘅按鈕或控制項。", "ui_event": None}
+                lines = [f"{c['n']}. [{c['type']}] {c['name']}" for c in ctrls]
+                win = ctrls[0]["window"]
+                return {"kind": "whitelist", "reply": f"「{win}」控制項：\n" + "\n".join(lines), "ui_event": None}
+            except Exception as exc:
+                return {"kind": "whitelist", "reply": str(exc), "ui_event": None}
+
+        m_click = re.search(r"(?:撳|按)\s*第\s*(\d+)\s*個|click\s+(\d+)", q, re.I)
+        if m_click:
+            from ultron.jarvis_desktop import uia_tools
+
+            idx = int(m_click.group(1) or m_click.group(2))
+            try:
+                info = uia_tools.get_control_info(idx)
+                return self._create_pending(
+                    kind="uia_click",
+                    title="UI Automation 點擊確認",
+                    will_do=f"將會喺「{info['window']}」點擊第 {idx} 項：[{info['type']}] {info['name']}",
+                    target=str(idx),
+                    risk_reason="會操作其他程式嘅介面，執行前必須確認。",
+                )
+            except Exception as exc:
+                return {"kind": "whitelist", "reply": str(exc), "ui_event": None}
 
         # 2. 白名單：3D 視圖控制
         if any(k in q for k in ("爆炸", "分解", "拆開", "explode")):
@@ -144,6 +243,16 @@ class CommandRouter:
         self._record({"kind": kind, "title": title, "status": "pending", "detail": will_do})
         return {"kind": "confirm_required", "pending_action": item}
 
+    def cancel_all_pending(self) -> int:
+        cnt = 0
+        for item in self._pending.values():
+            if item.get("status") == "pending":
+                item["status"] = "cancelled"
+                cnt += 1
+        if cnt:
+            self._record({"kind": "emergency", "title": "緊急停止", "status": "cancelled", "detail": f"已取消 {cnt} 項待確認操作"})
+        return cnt
+
     def confirm_action(self, action_id: str, approved: bool) -> dict[str, Any]:
         item = self._pending.get(action_id)
         if not item:
@@ -152,6 +261,20 @@ class CommandRouter:
             item["status"] = "cancelled"
             self._record({"kind": item["kind"], "title": item["title"], "status": "cancelled", "detail": "使用者取消，未執行"})
             return {"status": "cancelled", "reply": "明白，已經取消操作，唔會執行任何改動。"}
+
+        if item.get("kind") == "uia_click":
+            from ultron.jarvis_desktop import uia_tools
+
+            item["status"] = "running"
+            try:
+                res_msg = uia_tools.click_control(int(item["target"]))
+                item["status"] = "done"
+                self._record({"kind": "uia_click", "title": item["title"], "status": "done", "detail": res_msg})
+                return {"status": "done", "reply": res_msg}
+            except Exception as exc:
+                item["status"] = "error"
+                self._record({"kind": "uia_click", "title": item["title"], "status": "error", "detail": str(exc)})
+                return {"status": "error", "reply": f"UI 點擊失敗：{exc}"}
 
         item["status"] = "running"
         try:

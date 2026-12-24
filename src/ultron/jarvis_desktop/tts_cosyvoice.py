@@ -440,9 +440,19 @@ class CosyVoiceTTSAdapter:
         if not clean:
             return None, "audio/wav", self.status()
 
+        from ultron.jarvis_desktop.privacy import get_privacy_mode
+
+        privacy_mode = get_privacy_mode(self._cfg)
         mode = self.get_mode()
         edge_voice = self.get_edge_voice()
         gemini_voice = self.get_gemini_voice()
+
+        if privacy_mode == "strict" and mode in ("edge_hk", "gemini_tts"):
+            return None, "audio/wav", {
+                **self.status(),
+                "ready": False,
+                "error": "純本機模式已封鎖網上語音引擎（Edge／Gemini），請改用 Windows 本機粵語或 CosyVoice2。",
+            }
 
         if mode == "edge_hk":
             audio = _synthesize_edge_hk(clean, edge_voice)
@@ -467,7 +477,7 @@ class CosyVoiceTTSAdapter:
             return None, "audio/wav", self.status()
 
         # mode == "auto": Edge 粵語優先 -> Gemini 3.8 TTS -> CosyVoice2 GPU -> 本機 SAPI zh-HK
-        if _has_edge_tts():
+        if privacy_mode != "strict" and _has_edge_tts():
             try:
                 audio = _synthesize_edge_hk(clean, edge_voice)
                 if len(audio) > 1000:
@@ -475,7 +485,7 @@ class CosyVoiceTTSAdapter:
             except Exception as exc:
                 self._last_error = str(exc)
 
-        if _read_gemini_key():
+        if privacy_mode != "strict" and _read_gemini_key():
             try:
                 audio, mime = _synthesize_gemini_tts(clean, gemini_voice)
                 if len(audio) > 1000:

@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FolderLock, Globe, Mic, Plus, RefreshCw, Settings, Trash2, Volume2 } from 'lucide-react';
-import type { TTSStatus } from './types';
+import { AutoRoutePanel } from './AutoRoutePanel';
+import { MemoryPanel } from './MemoryPanel';
+import { PrivacyPanel } from './PrivacyPanel';
+import { RoutinesPanel } from './RoutinesPanel';
+import type { LocalModelItem, PrivacyMode, TTSStatus } from './types';
 
 export interface FolderRule {
   path: string;
@@ -46,9 +50,17 @@ interface SettingsModalProps {
   onSetDefaultCloudProvider?: (id: string) => Promise<void>;
   webBridgeStatus: { extension_connected: boolean; providers_online: string[]; tabs?: { provider: string; title: string }[] };
   initialTab?: TabId;
+  continuousMode?: boolean;
+  onToggleContinuous?: () => void;
+  bargeIn?: boolean;
+  onToggleBargeIn?: () => void;
+  vadSensitivity?: number;
+  onChangeVadSensitivity?: (v: number) => void;
+  models?: LocalModelItem[];
+  onPrivacyChanged?: (m: PrivacyMode) => void;
 }
 
-type TabId = 'audio' | 'cloud' | 'search' | 'folders';
+type TabId = 'audio' | 'cloud' | 'search' | 'folders' | 'privacy' | 'memory' | 'routines';
 
 export function SettingsModal({
   open,
@@ -79,6 +91,14 @@ export function SettingsModal({
   onSetDefaultCloudProvider,
   webBridgeStatus,
   initialTab,
+  continuousMode = false,
+  onToggleContinuous,
+  bargeIn = true,
+  onToggleBargeIn,
+  vadSensitivity = 0.5,
+  onChangeVadSensitivity,
+  models = [],
+  onPrivacyChanged,
 }: SettingsModalProps) {
   const [tab, setTab] = useState<TabId>('audio');
   const [copiedPath, setCopiedPath] = useState(false);
@@ -184,6 +204,9 @@ export function SettingsModal({
     { id: 'cloud', label: '網上模型與省算力' },
     { id: 'search', label: '上網搜尋' },
     { id: 'folders', label: '本機資料夾權限' },
+    { id: 'privacy', label: '私隱與安全' },
+    { id: 'memory', label: '長期記憶' },
+    { id: 'routines', label: '例行任務' },
   ];
 
   return (
@@ -374,6 +397,50 @@ export function SettingsModal({
                   測試廣東話語音播放
                 </button>
               </div>
+
+              <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/70 p-3.5">
+                <div className="font-bold text-cyan-200">免提連續對話</div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-slate-300">連續對話模式（播完自動繼續聽）</span>
+                  <button
+                    type="button"
+                    onClick={onToggleContinuous}
+                    className={`rounded-lg px-3 py-1 text-xs font-semibold ${
+                      continuousMode ? 'bg-emerald-600 text-white' : 'border border-slate-700 bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    {continuousMode ? '已開啟' : '已關閉'}
+                  </button>
+                </div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-slate-300">語音打斷（Barge-in，講話即停播）</span>
+                  <button
+                    type="button"
+                    onClick={onToggleBargeIn}
+                    className={`rounded-lg px-3 py-1 text-xs font-semibold ${
+                      bargeIn ? 'bg-emerald-600 text-white' : 'border border-slate-700 bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    {bargeIn ? '已開啟' : '已關閉'}
+                  </button>
+                </div>
+                <div className="space-y-1 text-xs">
+                  <div className="flex justify-between text-slate-400">
+                    <span>收音靈敏度</span>
+                    <span>{Math.round(vadSensitivity * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={vadSensitivity}
+                    onChange={(e) => onChangeVadSensitivity?.(Number(e.target.value))}
+                    className="w-full accent-cyan-400"
+                  />
+                </div>
+                <div className="text-[11px] text-amber-300/90">建議使用耳機，避免喇叭聲誤觸打斷。</div>
+              </div>
             </>
           )}
 
@@ -485,6 +552,8 @@ export function SettingsModal({
                   </div>
                 ))}
               </div>
+
+              <AutoRoutePanel models={models} activeModelId={activeModelId} />
             </div>
           )}
 
@@ -588,6 +657,10 @@ export function SettingsModal({
               </div>
             </div>
           )}
+
+          {tab === 'privacy' && <PrivacyPanel onModeChanged={onPrivacyChanged} />}
+          {tab === 'memory' && <MemoryPanel />}
+          {tab === 'routines' && <RoutinesPanel />}
         </div>
       </div>
     </div>

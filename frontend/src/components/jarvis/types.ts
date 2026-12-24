@@ -166,4 +166,58 @@ export interface ChatMessage {
   visual?: HoloVisual | null;
   model?: string;
   elapsed_ms?: number;
+  plan_id?: string;
+  route_reason?: string;
+}
+
+export type PrivacyMode = 'strict' | 'guarded' | 'standard';
+
+export interface PlanStep {
+  step_id: string;
+  op: string;
+  src: string;
+  dst: string;
+  label: string;
+  state: string;
+}
+
+export interface PlanPreview {
+  plan_id: string;
+  title: string;
+  folder: string;
+  steps: PlanStep[];
+  status: string;
+}
+
+export interface MemoryItem {
+  id: number;
+  text: string;
+  category: string;
+  created_at: string;
+  source: string;
+}
+
+export interface RoutineItem {
+  id: string;
+  name: string;
+  cron: string;
+  prompt: string;
+  enabled: boolean;
+  last_run?: string;
+}
+
+export interface FolderWatchItem {
+  id: string;
+  path: string;
+  enabled: boolean;
+}
+
+export interface CloudCallLogItem {
+  ts: string;
+  provider: string;
+  model: string;
+  n_messages: number;
+  redactions: number;
+  mode: string;
+  blocked: boolean;
 }

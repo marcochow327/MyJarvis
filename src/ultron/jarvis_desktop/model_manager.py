@@ -550,6 +550,13 @@ class ModelManager:
                 out.append(self._converter.convert(part))
         return "".join(out)
 
+    def _describe_remote_model(self, model_id: str) -> dict[str, Any]:
+        listing = self.list_models()
+        target = next((m for m in listing["models"] if m["id"] == model_id), None)
+        if not target or target.get("source") not in ("cloud", "web_bridge"):
+            raise ValueError(f"找不到網上模型：{model_id}")
+        return {**target, "status": "running"}
+
     async def chat_completion(
         self,
         messages: list[dict[str, Any]],
@@ -558,12 +565,17 @@ class ModelManager:
         max_tokens: int = 1024,
         inject_cantonese_prompt: bool = True,
         web_bridge: Any = None,
+        override_model_id: str | None = None,
+        memory_block: str = "",
     ) -> dict[str, Any]:
-        if not self._active_model:
+        model = self._describe_remote_model(override_model_id) if override_model_id else self._active_model
+        if not model:
             raise RuntimeError("目前未載入任何模型，請先於上方下拉選單選擇網上模型或本機模型。")
 
         is_first_turn = not any(m.get("role") == "assistant" for m in messages)
         sys_prompt = _build_cantonese_system_prompt(is_first_turn)
+        if inject_cantonese_prompt and memory_block:
+            sys_prompt = sys_prompt + "\n\n" + memory_block
         payload_msgs = list(messages)
         if inject_cantonese_prompt:
             if not payload_msgs or payload_msgs[0].get("role") != "system":
@@ -574,21 +586,32 @@ class ModelManager:
                     "content": sys_prompt + "\n" + str(payload_msgs[0].get("content", "")),
                 }
 
-        src = self._active_model.get("source")
+        from ultron.jarvis_desktop.privacy import get_privacy_mode, log_cloud_call, redact_messages, redact_text
+
+        src = model.get("source")
         if src == "web_bridge":
             if web_bridge is None:
                 raise RuntimeError("Chrome 橋接服務未就緒")
-            provider = str(self._active_model.get("provider", "gemini"))
+            provider = str(model.get("provider", "gemini"))
+            mode = get_privacy_mode(self._cfg)
+            if mode == "strict":
+                log_cloud_call(f"web-bridge:{provider}", str(model.get("name", provider)), len(payload_msgs), 0, blocked=True, mode=mode)
+                raise RuntimeError(f"私隱模式為「純本機」，已封鎖網上模型「{model.get('name', provider)}」。請改選本機模型，或到 設定 › 私隱與安全 切換模式。")
             last_user = next((str(m["content"]) for m in reversed(messages) if m.get("role") == "user"), "").strip()
+            mem_prefix = f"{memory_block}\n\n" if (inject_cantonese_prompt and memory_block) else ""
             if inject_cantonese_prompt:
                 prefix = (
                     "請以簡短繁體中文（香港廣東話，2至3句重點回覆）回答；如有數據可附圖表或表格："
                     if is_first_turn
                     else "直接自然簡短繁體中文（香港廣東話）回答，無須再重複稱呼名字："
                 )
-                full_prompt = f"{prefix}{last_user}"
+                full_prompt = f"{mem_prefix}{prefix}{last_user}"
             else:
-                full_prompt = last_user
+                full_prompt = f"{mem_prefix}{last_user}"
+            redactions = 0
+            if mode == "guarded":
+                full_prompt, redactions = redact_text(full_prompt)
+            log_cloud_call(f"web-bridge:{provider}", str(model.get("name", provider)), len(payload_msgs), redactions, mode=mode)
             bridge_res = await web_bridge.ask(provider, full_prompt)
             out_txt = self.to_traditional_hk(bridge_res["reply"])
             if not is_first_turn:
@@ -597,20 +620,29 @@ class ModelManager:
                 "choices": [{"message": {"role": "assistant", "content": out_txt}}],
                 "raw_text": self.to_traditional_hk(bridge_res.get("raw_text", "")),
                 "dom_visuals": bridge_res.get("visuals", []),
+                "model_name": model.get("name"),
             }
 
         if src == "cloud":
             from ultron.jarvis_desktop.cloud_models import chat_with_cloud_provider
 
-            reply = await chat_with_cloud_provider(self._active_model["id"], payload_msgs, self._cfg)
+            mode = get_privacy_mode(self._cfg)
+            if mode == "strict":
+                log_cloud_call(str(model.get("id", "cloud")), str(model.get("name", "cloud")), len(payload_msgs), 0, blocked=True, mode=mode)
+                raise RuntimeError(f"私隱模式為「純本機」，已封鎖網上模型「{model.get('name', 'cloud')}」。請改選本機模型，或到 設定 › 私隱與安全 切換模式。")
+            redactions = 0
+            if mode == "guarded":
+                payload_msgs, redactions = redact_messages(payload_msgs)
+            log_cloud_call(str(model.get("id", "cloud")), str(model.get("name", "cloud")), len(payload_msgs), redactions, mode=mode)
+            reply = await chat_with_cloud_provider(model["id"], payload_msgs, self._cfg)
             out_txt = self.to_traditional_hk(reply)
             if not is_first_turn:
                 out_txt = _strip_redundant_name_prefix(out_txt)
-            return {"choices": [{"message": {"role": "assistant", "content": out_txt}}]}
+            return {"choices": [{"message": {"role": "assistant", "content": out_txt}}], "model_name": model.get("name")}
 
-        url = self._active_model["endpoint_url"]
+        url = model["endpoint_url"]
         body = {
-            "model": self._active_model["api_model"],
+            "model": model["api_model"],
             "messages": payload_msgs,
             "temperature": temperature,
             "max_tokens": max_tokens,

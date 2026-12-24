@@ -15,11 +15,25 @@ from fastapi import APIRouter, File, HTTPException, Request, UploadFile, WebSock
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
+from ultron.jarvis_desktop import auto_route
 from ultron.jarvis_desktop.cloud_models import list_cloud_providers, save_cloud_provider
 from ultron.jarvis_desktop.command_router import CommandRouter
 from ultron.jarvis_desktop.config import load_config, load_state, save_state
 from ultron.jarvis_desktop.file_access import list_folder_rules, save_folder_rules
+from ultron.jarvis_desktop.hotkeys import GlobalHotkeys
+from ultron.jarvis_desktop.memory_store import MemoryStore
 from ultron.jarvis_desktop.model_manager import ModelManager
+from ultron.jarvis_desktop.outcomes import OutcomeManager
+from ultron.jarvis_desktop.privacy import get_privacy_mode, read_cloud_log, set_privacy_mode
+from ultron.jarvis_desktop.routines import (
+    RoutineScheduler,
+    delete_routine,
+    delete_watch,
+    list_routines,
+    list_watches,
+    save_routine,
+    save_watch,
+)
 from ultron.jarvis_desktop.stt_sensevoice import SenseVoiceSTT
 from ultron.jarvis_desktop.telemetry_hub import TelemetryHub
 from ultron.jarvis_desktop.tts_cosyvoice import CosyVoiceTTSAdapter
@@ -41,9 +55,16 @@ _MODELS = ModelManager(_CFG)
 _STT = SenseVoiceSTT(_CFG)
 _TTS = CosyVoiceTTSAdapter(_CFG)
 _TELEMETRY = TelemetryHub(_CFG)
-_COMMANDS = CommandRouter(_CFG)
+_MEMORY = MemoryStore()
+_OUTCOMES = OutcomeManager(cfg=_CFG)
+_ROUTINES = RoutineScheduler(_CFG)
+_COMMANDS = CommandRouter(_CFG, memory=_MEMORY, outcomes=_OUTCOMES)
 _WEB_BRIDGE = WebBridgeManager()
 _SSE_QUEUES: list[asyncio.Queue[tuple[str, Any]]] = []
+_MAIN_LOOP: asyncio.AbstractEventLoop | None = None
+_HOTKEYS: GlobalHotkeys | None = None
+_ROUTINE_TASK: asyncio.Task[Any] | None = None
+_EMERGENCY_TS: float = 0.0
 
 
 def _broadcast(event: str, data: Any) -> None:
@@ -52,6 +73,63 @@ def _broadcast(event: str, data: Any) -> None:
             q.put_nowait((event, data))
         except Exception:
             pass
+
+
+def _broadcast_threadsafe(event: str, data: Any) -> None:
+    if _MAIN_LOOP is not None and not _MAIN_LOOP.is_closed():
+        _MAIN_LOOP.call_soon_threadsafe(_broadcast, event, data)
+    else:
+        _broadcast(event, data)
+
+
+def _do_emergency_stop() -> dict[str, Any]:
+    global _EMERGENCY_TS
+    _EMERGENCY_TS = time.time()
+    cancelled = _COMMANDS.cancel_all_pending()
+    try:
+        from ultron.server import pilot_mode
+
+        if pilot_mode._RUN.locked():  # noqa: SLF001
+            import ctypes
+
+            user32 = ctypes.windll.user32
+            for _ in range(2):
+                user32.keybd_event(0x1B, 0, 0, 0)
+                time.sleep(0.02)
+                user32.keybd_event(0x1B, 0, 0x0002, 0)
+                time.sleep(0.12)
+    except Exception:
+        pass
+    _COMMANDS._record({"kind": "emergency", "title": "緊急停止", "status": "done", "detail": f"已取消 {cancelled} 項待確認操作"})  # noqa: SLF001
+    payload = {"cancelled": cancelled, "ts": _EMERGENCY_TS}
+    _broadcast_threadsafe("emergency_stop", payload)
+    _broadcast_threadsafe("actions", _COMMANDS.list_log())
+    return {"ok": True, **payload}
+
+
+def _on_hotkey(action: str) -> None:
+    if action == "emergency":
+        _do_emergency_stop()
+    elif action == "talk":
+        _broadcast_threadsafe("hotkey", {"action": "toggle_talk"})
+
+
+async def _run_prompt_for_routine(prompt: str) -> dict[str, Any]:
+    return await _chat_core(prompt, [])
+
+
+def _ensure_background_tasks() -> None:
+    global _MAIN_LOOP, _HOTKEYS, _ROUTINE_TASK
+    try:
+        loop = asyncio.get_running_loop()
+        _MAIN_LOOP = loop
+        if _ROUTINE_TASK is None or _ROUTINE_TASK.done():
+            _ROUTINE_TASK = loop.create_task(_ROUTINES.loop(_run_prompt_for_routine, _broadcast))
+    except RuntimeError:
+        pass
+    if _HOTKEYS is None:
+        _HOTKEYS = GlobalHotkeys(_CFG, _on_hotkey)
+        _HOTKEYS.start()
 
 
 class ModelIdReq(BaseModel):
@@ -94,6 +172,9 @@ class PreferencesReq(BaseModel):
     performance_mode: bool | None = None
     workspace: str | None = None
     web_search_enabled: bool | None = None
+    continuous_mode: bool | None = None
+    barge_in: bool | None = None
+    vad_sensitivity: float | None = None
 
 
 @router.post("/preferences")
@@ -309,9 +390,10 @@ def ping() -> dict[str, Any]:
 @router.get("/state")
 def get_state() -> dict[str, Any]:
     wb = _WEB_BRIDGE.status()
+    st = load_state(_CFG)
     return {
         "app": _CFG.get("app", {}),
-        "persisted": load_state(_CFG),
+        "persisted": st,
         "models": _MODELS.list_models(wb),
         "web_bridge": wb,
         "cloud_providers": list_cloud_providers(_CFG),
@@ -319,6 +401,14 @@ def get_state() -> dict[str, Any]:
         "stt": _STT.status(),
         "tts": _TTS.status(),
         "actions_log": _COMMANDS.list_log(),
+        "privacy_mode": get_privacy_mode(_CFG),
+        "hotkeys": _HOTKEYS.status() if _HOTKEYS else {},
+        "auto_route": {
+            "enabled": bool(st.get("auto_route_enabled", False)),
+            "fast_model_id": str(st.get("auto_route_fast_model_id", "")),
+            "strong_model_id": str(st.get("auto_route_strong_model_id", "")),
+        },
+        "memory_count": _MEMORY.count(),
     }
 
 
@@ -395,12 +485,7 @@ def speak_cantonese(req: TTSReq) -> Response:
     return Response(content=audio_bytes, media_type=media_type)
 
 
-@router.post("/chat")
-async def chat(req: ChatReq) -> dict[str, Any]:
-    text = (req.text or "").strip()
-    if not text:
-        raise HTTPException(status_code=400, detail="請輸入或講出指令")
-
+async def _chat_core(text: str, history: list[dict[str, str]]) -> dict[str, Any]:
     t0 = time.monotonic()
     models_info = _MODELS.list_models(_WEB_BRIDGE.status())
     routed = _COMMANDS.route(text, models_info["models"])
@@ -414,6 +499,14 @@ async def chat(req: ChatReq) -> dict[str, Any]:
             "elapsed_ms": round((time.monotonic() - t0) * 1000),
         }
 
+    if routed["kind"] == "plan_preview":
+        return {
+            "kind": "plan_preview",
+            "plan": routed["plan"],
+            "tts": _TTS.status(),
+            "elapsed_ms": round((time.monotonic() - t0) * 1000),
+        }
+
     if routed["kind"] == "whitelist":
         return {
             "kind": "whitelist",
@@ -423,9 +516,17 @@ async def chat(req: ChatReq) -> dict[str, Any]:
             "elapsed_ms": round((time.monotonic() - t0) * 1000),
         }
 
-    user_content = text
     st = load_state(_CFG)
-    active_source = (models_info.get("active_model") or {}).get("source", "")
+    privacy_mode = get_privacy_mode(_CFG)
+    override_id, route_reason = auto_route.pick_model(text, models_info, st, privacy_mode)
+    eff_model = (
+        next((m for m in models_info["models"] if m["id"] == override_id), None)
+        if override_id
+        else models_info.get("active_model")
+    )
+    active_source = (eff_model or {}).get("source", "")
+
+    user_content = text
     web_search_on = st.get("web_search_enabled", True)
     live_visual: dict[str, Any] | None = None
     if web_search_on and active_source != "web_bridge":
@@ -446,27 +547,42 @@ async def chat(req: ChatReq) -> dict[str, Any]:
             except Exception:
                 pass
 
-    messages = [*req.history[-10:], {"role": "user", "content": user_content}]
+    messages = [*history[-10:], {"role": "user", "content": user_content}]
+    resp = await _MODELS.chat_completion(
+        messages,
+        web_bridge=_WEB_BRIDGE,
+        override_model_id=override_id,
+        memory_block=_MEMORY.prompt_block(),
+    )
+    raw_reply = resp["choices"][0]["message"]["content"]
+    parsed = extract_visual_and_clean_reply(
+        reply=raw_reply,
+        raw_text=str(resp.get("raw_text", "")),
+        dom_visuals=resp.get("dom_visuals") or [],
+        user_query=text,
+    )
+    final_visual = parsed["visual"] or live_visual
+    model_name = resp.get("model_name") or (eff_model or {}).get("name", "local")
+    return {
+        "kind": "chat",
+        "reply": parsed["reply"],
+        "spoken_text": parsed["spoken_text"],
+        "visual": final_visual,
+        "model": model_name,
+        "route_reason": route_reason,
+        "tts": _TTS.status(),
+        "elapsed_ms": round((time.monotonic() - t0) * 1000),
+    }
+
+
+@router.post("/chat")
+async def chat(req: ChatReq) -> dict[str, Any]:
+    _ensure_background_tasks()
+    text = (req.text or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="請輸入或講出指令")
     try:
-        resp = await _MODELS.chat_completion(messages, web_bridge=_WEB_BRIDGE)
-        raw_reply = resp["choices"][0]["message"]["content"]
-        parsed = extract_visual_and_clean_reply(
-            reply=raw_reply,
-            raw_text=str(resp.get("raw_text", "")),
-            dom_visuals=resp.get("dom_visuals") or [],
-            user_query=text,
-        )
-        final_visual = parsed["visual"] or live_visual
-        model_name = (_MODELS.list_models(_WEB_BRIDGE.status()).get("active_model") or {}).get("name", "local")
-        return {
-            "kind": "chat",
-            "reply": parsed["reply"],
-            "spoken_text": parsed["spoken_text"],
-            "visual": final_visual,
-            "model": model_name,
-            "tts": _TTS.status(),
-            "elapsed_ms": round((time.monotonic() - t0) * 1000),
-        }
+        return await _chat_core(text, req.history)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
@@ -555,6 +671,7 @@ def run_diagnostics() -> dict[str, Any]:
 
 @router.get("/events")
 async def sse_events(request: Request) -> StreamingResponse:
+    _ensure_background_tasks()
     q: asyncio.Queue[tuple[str, Any]] = asyncio.Queue(maxsize=64)
     _SSE_QUEUES.append(q)
 
@@ -587,3 +704,197 @@ async def sse_events(request: Request) -> StreamingResponse:
                 _SSE_QUEUES.remove(q)
 
     return StreamingResponse(gen(), media_type="text/event-stream")
+
+
+class PrivacyReq(BaseModel):
+    mode: str
+
+
+@router.get("/privacy")
+def get_privacy() -> dict[str, Any]:
+    return {"mode": get_privacy_mode(_CFG), "log": read_cloud_log(50)}
+
+
+@router.post("/privacy")
+def update_privacy(req: PrivacyReq) -> dict[str, Any]:
+    try:
+        m = set_privacy_mode(req.mode, _CFG)
+        _broadcast("privacy", {"mode": m})
+        return {"ok": True, "mode": m}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/emergency-stop")
+def emergency_stop() -> dict[str, Any]:
+    return _do_emergency_stop()
+
+
+@router.get("/hotkeys")
+def get_hotkeys() -> dict[str, Any]:
+    if _HOTKEYS is None:
+        return {"talk": {"combo": "ctrl+alt+j", "ok": False, "error": "尚未啟動"}, "emergency": {"combo": "ctrl+alt+shift+j", "ok": False, "error": "尚未啟動"}}
+    return _HOTKEYS.status()
+
+
+class PlanApproveReq(BaseModel):
+    step_ids: list[str] | None = None
+
+
+@router.get("/plans")
+def list_all_plans() -> dict[str, Any]:
+    return {"plans": _OUTCOMES.list_plans(20)}
+
+
+@router.get("/plans/{plan_id}")
+def get_one_plan(plan_id: str) -> dict[str, Any]:
+    try:
+        return _OUTCOMES.get_plan(plan_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/plans/{plan_id}/approve")
+async def approve_plan(plan_id: str, req: PlanApproveReq) -> dict[str, Any]:
+    started_ts = time.time()
+    try:
+        res = await asyncio.to_thread(
+            _OUTCOMES.execute_plan,
+            plan_id,
+            req.step_ids,
+            lambda: _EMERGENCY_TS > started_ts,
+        )
+        _COMMANDS._record({"kind": "plan", "title": f"執行計劃 {plan_id}", "status": res["status"], "detail": f"完成 {res['done']}，失敗 {res['errors']}"})  # noqa: SLF001
+        _broadcast("actions", _COMMANDS.list_log())
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/plans/{plan_id}/cancel")
+def cancel_plan(plan_id: str) -> dict[str, Any]:
+    try:
+        res = _OUTCOMES.cancel_plan(plan_id)
+        _COMMANDS._record({"kind": "plan", "title": f"取消計劃 {plan_id}", "status": "cancelled", "detail": "使用者取消"})  # noqa: SLF001
+        _broadcast("actions", _COMMANDS.list_log())
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/plans/{plan_id}/undo")
+async def undo_plan(plan_id: str) -> dict[str, Any]:
+    try:
+        res = await asyncio.to_thread(_OUTCOMES.undo_plan, plan_id)
+        _COMMANDS._record({"kind": "plan", "title": f"還原計劃 {plan_id}", "status": "undone", "detail": f"已還原 {res['restored']} 項"})  # noqa: SLF001
+        _broadcast("actions", _COMMANDS.list_log())
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+class MemoryAddReq(BaseModel):
+    text: str
+    category: str = "fact"
+
+
+@router.get("/memory")
+def get_memories() -> dict[str, Any]:
+    return {"items": _MEMORY.list(200)}
+
+
+@router.post("/memory")
+def add_memory(req: MemoryAddReq) -> dict[str, Any]:
+    try:
+        item = _MEMORY.add(req.text, category=req.category, source="settings")
+        return {"ok": True, "item": item}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/memory/{mem_id}")
+def delete_memory(mem_id: int) -> dict[str, Any]:
+    ok = _MEMORY.delete(mem_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="找不到該記憶")
+    return {"ok": True}
+
+
+class RoutineReq(BaseModel):
+    id: str | None = None
+    name: str
+    cron: str
+    prompt: str
+    enabled: bool = True
+
+
+class WatchReq(BaseModel):
+    path: str
+    enabled: bool = True
+
+
+@router.get("/routines")
+def get_routines() -> dict[str, Any]:
+    return {"routines": list_routines(_CFG), "watches": list_watches(_CFG)}
+
+
+@router.post("/routines")
+def upsert_routine(req: RoutineReq) -> dict[str, Any]:
+    try:
+        items = save_routine(req.model_dump(), _CFG)
+        return {"ok": True, "routines": items}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/routines/{rid}")
+def remove_routine(rid: str) -> dict[str, Any]:
+    return {"ok": True, "routines": delete_routine(rid, _CFG)}
+
+
+@router.post("/routines/{rid}/run")
+async def run_routine_now(rid: str) -> dict[str, Any]:
+    _ensure_background_tasks()
+    r = next((x for x in list_routines(_CFG) if x.get("id") == rid), None)
+    if not r:
+        raise HTTPException(status_code=404, detail="找不到例行任務")
+    try:
+        res = await _chat_core(str(r["prompt"]), [])
+        _broadcast("routine_result", {"routine": r, **res})
+        return {"ok": True, **res}
+    except Exception as exc:
+        _broadcast("routine_result", {"routine": r, "error": str(exc)})
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.post("/folder-watches")
+def add_folder_watch(req: WatchReq) -> dict[str, Any]:
+    try:
+        watches = save_watch(req.path, req.enabled, _CFG)
+        return {"ok": True, "watches": watches}
+    except (PermissionError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/folder-watches/{wid}")
+def remove_folder_watch(wid: str) -> dict[str, Any]:
+    return {"ok": True, "watches": delete_watch(wid, _CFG)}
+
+
+class AutoRouteReq(BaseModel):
+    enabled: bool
+    fast_model_id: str = ""
+    strong_model_id: str = ""
+
+
+@router.post("/auto-route")
+def update_auto_route(req: AutoRouteReq) -> dict[str, Any]:
+    save_state(
+        {
+            "auto_route_enabled": bool(req.enabled),
+            "auto_route_fast_model_id": req.fast_model_id.strip(),
+            "auto_route_strong_model_id": req.strong_model_id.strip(),
+        },
+        _CFG,
+    )
+    return {"ok": True}
