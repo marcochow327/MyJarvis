@@ -10,6 +10,13 @@ state_file = "~/.openjarvis/jarvis_desktop_state.json"
 agent_status_file = "agent-hud/agent-status.json"
 default_workspace = "holo"
 
+[vpn]
+provider = "hide_me"
+region = "United States"
+enabled = false
+# Optional absolute path; leave empty for automatic Hide.me Windows client detection.
+executable = ""
+
 [locmodel]
 settings_path = "C:/Users/Marco/AppData/Local/LocModelData/settings.json"
 engine_json_path = "C:/Users/Marco/AppData/Local/LocModelData/engines/engine.json"
@@ -33,7 +40,8 @@ model_dir = "E:/AI-Models/speech/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-20
 language = "yue"
 use_itn = true
 num_threads = 4
-wake_word_enabled = false
+wake_word_enabled = true
+wake_word = "Jarvis"
 
 [tts]
 engine = "cosyvoice"

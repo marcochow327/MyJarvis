@@ -176,3 +176,155 @@ def find_app_browser_pids(profile_dir: str) -> list[int]:
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
             continue
     return pids
+
+
+APP_USER_MODEL_ID = "OpenJarvis.JarvisDesktop"
+_ICON_HANDLES: list[int] = []
+
+
+def find_app_browser_hwnds(profile_dir: str) -> list[int]:
+    """Return top-level visible Chrome_WidgetWin_* HWNDs belonging to the app-profile browser."""
+    if os.name != "nt":
+        return []
+    pids = set(find_app_browser_pids(profile_dir))
+    if not pids:
+        return []
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    hwnds: list[int] = []
+    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def _cb(hwnd: int, _lparam: int) -> bool:
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        if user32.GetWindow(hwnd, 4):  # GW_OWNER != 0
+            return True
+        pid = wintypes.DWORD(0)
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if pid.value not in pids:
+            return True
+        buf = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(hwnd, buf, 64)
+        if buf.value.startswith("Chrome_WidgetWin_"):
+            hwnds.append(int(hwnd))
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(_cb), 0)
+    return hwnds
+
+
+class _GUID(ctypes.Structure):
+    _fields_ = [
+        ("Data1", ctypes.c_uint32),
+        ("Data2", ctypes.c_uint16),
+        ("Data3", ctypes.c_uint16),
+        ("Data4", ctypes.c_ubyte * 8),
+    ]
+
+
+class _PROPERTYKEY(ctypes.Structure):
+    _fields_ = [
+        ("fmtid", _GUID),
+        ("pid", ctypes.c_uint32),
+    ]
+
+
+class _PROPVARIANT(ctypes.Structure):
+    _fields_ = [
+        ("vt", ctypes.c_ushort),
+        ("wReserved1", ctypes.c_ushort),
+        ("wReserved2", ctypes.c_ushort),
+        ("wReserved3", ctypes.c_ushort),
+        ("pwszVal", ctypes.c_wchar_p),
+        ("_pad", ctypes.c_uint64),
+    ]
+
+
+def _set_hwnd_app_properties(
+    hwnd: int,
+    app_id: str,
+    exe_path: str,
+    icon_resource: str,
+    display_name: str,
+) -> bool:
+    ole32 = ctypes.WinDLL("ole32")
+    shell32 = ctypes.WinDLL("shell32")
+    ole32.CoInitializeEx(None, 2)
+
+    iid_store = _GUID(
+        0x886D8EEB, 0x8CF2, 0x4446, (ctypes.c_ubyte * 8)(0x8D, 0x02, 0xCD, 0xBA, 0x1D, 0xBD, 0xCF, 0x99)
+    )
+    fmtid_app = _GUID(
+        0x9F4C2855, 0x9F79, 0x4B39, (ctypes.c_ubyte * 8)(0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3)
+    )
+
+    store_ptr = ctypes.c_void_p()
+    hr = shell32.SHGetPropertyStoreForWindow(
+        wintypes.HWND(hwnd), ctypes.byref(iid_store), ctypes.byref(store_ptr)
+    )
+    if hr != 0 or not store_ptr.value:
+        return False
+
+    vtbl = ctypes.cast(ctypes.cast(store_ptr, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+    set_value = ctypes.WINFUNCTYPE(
+        ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(_PROPERTYKEY), ctypes.POINTER(_PROPVARIANT)
+    )(vtbl[6])
+    commit = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p)(vtbl[7])
+    release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtbl[2])
+
+    try:
+        props = [
+            (5, app_id),
+            (2, f'"{exe_path}"'),
+            (3, icon_resource),
+            (4, display_name),
+        ]
+        for pid, val in props:
+            pk = _PROPERTYKEY(fmtid_app, pid)
+            pv = _PROPVARIANT(31, 0, 0, 0, val, 0)  # VT_LPWSTR = 31
+            set_value(store_ptr, ctypes.byref(pk), ctypes.byref(pv))
+        return commit(store_ptr) == 0
+    finally:
+        release(store_ptr)
+
+
+def _load_ultron_icons(ico_path: str) -> tuple[int, int]:
+    if len(_ICON_HANDLES) >= 2:
+        return _ICON_HANDLES[0], _ICON_HANDLES[1]
+    if not os.path.isfile(ico_path):
+        return 0, 0
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    h_big = int(user32.LoadImageW(None, ico_path, 1, 48, 48, 0x0010) or 0)
+    h_small = int(user32.LoadImageW(None, ico_path, 1, 16, 16, 0x0010) or 0)
+    if h_big:
+        _ICON_HANDLES.append(h_big)
+    if h_small:
+        _ICON_HANDLES.append(h_small)
+    return h_big, h_small
+
+
+def apply_taskbar_branding(
+    profile_dir: str,
+    *,
+    exe_path: str,
+    ico_path: str,
+    app_id: str = APP_USER_MODEL_ID,
+    display_name: str = "Jarvis Desktop",
+) -> int:
+    """Set Ultron icon and AppUserModelID on the running Chrome --app window."""
+    hwnds = find_app_browser_hwnds(profile_dir)
+    if not hwnds:
+        return 0
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    h_big, h_small = _load_ultron_icons(ico_path)
+    icon_res = f"{exe_path},0" if os.path.isfile(exe_path) else ico_path
+    count = 0
+    for hwnd in hwnds:
+        _set_hwnd_app_properties(hwnd, app_id, exe_path, icon_res, display_name)
+        res = ctypes.c_size_t(0)
+        if h_big:
+            user32.SendMessageTimeoutW(wintypes.HWND(hwnd), 0x0080, 1, h_big, 2, 1000, ctypes.byref(res))
+        if h_small:
+            user32.SendMessageTimeoutW(wintypes.HWND(hwnd), 0x0080, 0, h_small, 2, 1000, ctypes.byref(res))
+        count += 1
+    return count

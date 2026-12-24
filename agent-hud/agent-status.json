@@ -343,10 +343,10 @@
     {
       "id": "antigravity",
       "name": "Antigravity",
-      "status": "working",
+      "status": "waiting",
       "task": "將搜尋與語音輸入移至工具列右上角",
       "progress": 90,
-      "updatedAt": "22:07:25",
+      "updatedAt": "16:59:38",
       "tasks": []
     },
     {

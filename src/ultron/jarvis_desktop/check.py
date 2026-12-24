@@ -156,6 +156,15 @@ def run_all_checks(
     except Exception:
         add("全域熱鍵", True, "未啟動（只喺 App 運行時註冊）")
 
+    # 15. 本機喚醒詞 ("Jarvis")
+    wake_word = str(cfg.get("stt", {}).get("wake_word", "Jarvis"))
+    wake_on = bool(load_state(cfg).get("wake_word_enabled", cfg.get("stt", {}).get("wake_word_enabled", True)))
+    add(
+        f'本機喚醒詞 ("{wake_word}")',
+        bool(stt_st["ready"]),
+        f"就緒（SenseVoiceSmall 0 VRAM；狀態：{'開啟' if wake_on else '關閉'}）" if stt_st["ready"] else "SenseVoiceSmall 未就緒，無法啟用本機喚醒詞",
+    )
+
     return {
         "ok": all(r["ok"] for r in results),
         "items": results,

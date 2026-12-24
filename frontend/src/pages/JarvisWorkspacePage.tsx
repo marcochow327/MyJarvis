@@ -3,6 +3,7 @@ import {
   Activity,
   BarChart3,
   Box,
+  Clock,
   Cpu,
   Globe,
   History,
@@ -15,7 +16,6 @@ import {
   ShieldCheck,
   Sparkles,
   Volume2,
-  VolumeX,
   Zap,
 } from 'lucide-react';
 import { AgentTelemetryView } from '../components/jarvis/AgentTelemetryView';
@@ -53,8 +53,9 @@ import type {
 } from '../components/jarvis/types';
 import { Viewport3D } from '../components/jarvis/Viewport3D';
 import { VoiceSubtitleBar } from '../components/jarvis/VoiceSubtitleBar';
-import { thresholdFromSensitivity, VoiceActivityMonitor, WavRecorder } from '../components/jarvis/wavRecorder';
+import { playWakeChime, thresholdFromSensitivity, VoiceActivityMonitor, WakeWordListener, WavRecorder } from '../components/jarvis/wavRecorder';
 import { WebcamGesturePiP } from '../components/jarvis/WebcamGesturePiP';
+import { clampZoom } from '../components/jarvis/handControls';
 
 const WORKSPACES: { id: WorkspaceId; label: string; icon: typeof Box }[] = [
   { id: 'holo', label: '全息指揮艙', icon: Radar },
@@ -80,7 +81,6 @@ export function JarvisWorkspacePage() {
   const [errorFlash, setErrorFlash] = useState(false);
   const [lastRealError, setLastRealError] = useState('');
   const [answeringPulse, setAnsweringPulse] = useState(false);
-  const lastMetricsAtRef = useRef<number>(0);
   const [modelsData, setModelsData] = useState<ModelsResponse | null>(null);
   const [busyModelId, setBusyModelId] = useState<string | null>(null);
   const [modelError, setModelError] = useState<string>('');
@@ -102,6 +102,10 @@ export function JarvisWorkspacePage() {
   const [sending, setSending] = useState(false);
 
   const [explodeTarget, setExplodeTarget] = useState(0);
+  const [zoom, setZoom] = useState(1);
+  const adjustZoom = useCallback((factor: number) => {
+    setZoom((current) => clampZoom(current * factor));
+  }, []);
   const [rotateDelta, setRotateDelta] = useState({ dx: 0, dy: 0, seq: 0 });
   const [cameraOn, setCameraOn] = useState(false);
   const [micOn, setMicOn] = useState(true);
@@ -120,18 +124,23 @@ export function JarvisWorkspacePage() {
   const [continuousMode, setContinuousMode] = useState(() => localStorage.getItem('jarvis_continuous') === 'true');
   const [bargeIn, setBargeIn] = useState(() => localStorage.getItem('jarvis_barge_in') !== 'false');
   const [vadSensitivity, setVadSensitivity] = useState(() => Number(localStorage.getItem('jarvis_vad_sens') || '0.5'));
+  const [wakeWordEnabled, setWakeWordEnabled] = useState(() => localStorage.getItem('jarvis_wake_word') !== 'false');
+  const [wakeWordText, setWakeWordText] = useState('Jarvis');
   const continuousModeRef = useRef(continuousMode);
   const bargeInRef = useRef(bargeIn);
   const vadSensitivityRef = useRef(vadSensitivity);
   useEffect(() => { continuousModeRef.current = continuousMode; }, [continuousMode]);
   useEffect(() => { bargeInRef.current = bargeIn; }, [bargeIn]);
   useEffect(() => { vadSensitivityRef.current = vadSensitivity; }, [vadSensitivity]);
-  const handleStartTalkRef = useRef<(opts?: { autoStop?: boolean }) => Promise<void>>(async () => {});
+  const handleStartTalkRef = useRef<(opts?: { autoStop?: boolean; wakeActivated?: boolean }) => Promise<void>>(async () => {});
   const handleStopTalkRef = useRef<() => Promise<void>>(async () => {});
+  const sendPromptRef = useRef<(text: string) => Promise<void>>(async () => {});
   const [selectedMicId, setSelectedMicId] = useState(() => localStorage.getItem('jarvis_mic_id') || '');
   const [selectedMicLabel, setSelectedMicLabel] = useState(() => localStorage.getItem('jarvis_mic_label') || '系統預設');
   const [ttsAutoPlay, setTtsAutoPlay] = useState(() => localStorage.getItem('jarvis_tts_autoplay') !== 'false');
   const [ttsMuted, setTtsMuted] = useState(() => localStorage.getItem('jarvis_tts_muted') === 'true');
+  const ttsMutedRef = useRef(ttsMuted);
+  useEffect(() => { ttsMutedRef.current = ttsMuted; }, [ttsMuted]);
   const [ttsMode, setTtsMode] = useState<'auto' | 'edge_hk' | 'gemini_tts' | 'cosyvoice' | 'sapi_hk'>('sapi_hk');
   const [ttsEdgeVoice, setTtsEdgeVoice] = useState('zh-HK-WanLungNeural');
   const [ttsGeminiVoice, setTtsGeminiVoice] = useState('Charon');
@@ -181,6 +190,8 @@ export function JarvisWorkspacePage() {
     if (typeof p.continuous_mode === 'boolean') setContinuousMode(p.continuous_mode);
     if (typeof p.barge_in === 'boolean') setBargeIn(p.barge_in);
     if (typeof p.vad_sensitivity === 'number') setVadSensitivity(p.vad_sensitivity);
+    if (typeof data.wake_word?.enabled === 'boolean') setWakeWordEnabled(data.wake_word.enabled);
+    if (typeof data.wake_word?.word === 'string' && data.wake_word.word) setWakeWordText(data.wake_word.word);
   }, []);
 
   useEffect(() => {
@@ -222,9 +233,6 @@ export function JarvisWorkspacePage() {
     const es = new EventSource('/api/jarvis/events');
     es.addEventListener('metrics', (e) => {
       try {
-        const now = Date.now();
-        if (now - lastMetricsAtRef.current < 1000) return;
-        lastMetricsAtRef.current = now;
         setMetrics(JSON.parse((e as MessageEvent).data));
       } catch {
         // ignore
@@ -283,7 +291,7 @@ export function JarvisWorkspacePage() {
           if (recorderRef.current && micStream) {
             void handleStopTalkRef.current();
           } else {
-            void handleStartTalkRef.current({ autoStop: true });
+            void handleStartTalkRef.current({ autoStop: true, wakeActivated: true });
           }
         }
       } catch {
@@ -605,8 +613,8 @@ export function JarvisWorkspacePage() {
     setMessages((prev) => [...prev, { id: `${Date.now()}-p`, role: 'assistant', text: data.reply || '' }]);
   }, [pendingAction]);
 
-  const handleStartTalk = useCallback(async (opts?: { autoStop?: boolean }) => {
-    if (!micOn || recording) return;
+  const handleStartTalk = useCallback(async (opts?: { autoStop?: boolean; wakeActivated?: boolean }) => {
+    if ((!micOn && !opts?.wakeActivated) || recording) return;
     if (activeAudioRef.current) {
       activeAudioRef.current.pause();
       activeAudioRef.current = null;
@@ -682,6 +690,57 @@ export function JarvisWorkspacePage() {
   useEffect(() => {
     handleStopTalkRef.current = handleStopTalk;
   }, [handleStopTalk]);
+
+  useEffect(() => {
+    sendPromptRef.current = sendPrompt;
+  }, [sendPrompt]);
+
+  const wakeWordListening = wakeWordEnabled && !recording;
+
+  useEffect(() => {
+    if (!wakeWordListening) return;
+    const listener = new WakeWordListener();
+    void listener.start({
+      deviceId: selectedMicId || undefined,
+      threshold: Math.max(0.012, thresholdFromSensitivity(vadSensitivity) * 0.9),
+      onBurst: async (wav) => {
+        const fd = new FormData();
+        fd.append('file', wav, 'wake.wav');
+        try {
+          const r = await fetch('/api/jarvis/wake/check', { method: 'POST', body: fd });
+          if (!r.ok) return;
+          const data = await r.json();
+          if (!data.matched) return;
+          listener.setCooldown(1500);
+          if (!ttsMutedRef.current) playWakeChime();
+          const ww = data.wake_word || 'Jarvis';
+          setMicOn(true);
+          setHeardText(`已喚醒（${ww}）`);
+          if (data.command) {
+            setSubtitle(data.command);
+            void sendPromptRef.current(data.command);
+          } else {
+            setSubtitle(`${ww}，請講指令…`);
+            void handleStartTalkRef.current({ autoStop: true, wakeActivated: true });
+          }
+        } catch {
+          // ignore transient network errors
+        }
+      },
+    });
+    return () => listener.stop();
+  }, [wakeWordListening, selectedMicId, vadSensitivity]);
+
+  const toggleWakeWord = useCallback(() => {
+    const next = !wakeWordEnabled;
+    setWakeWordEnabled(next);
+    localStorage.setItem('jarvis_wake_word', String(next));
+    void fetch('/api/jarvis/preferences', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ wake_word_enabled: next }),
+    });
+  }, [wakeWordEnabled]);
 
   useEffect(() => {
     if (ttsPhase !== 'playing' || !bargeIn || !micOn || recording) return;
@@ -763,6 +822,14 @@ export function JarvisWorkspacePage() {
   const vramCrit = vramRatio >= 0.9;
   const effectivePerfMode = performanceMode || prefersReducedMotion || vramRatio >= 0.92;
 
+  const [nowTime, setNowTime] = useState(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTime(new Date()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  const clockTime = nowTime.toLocaleTimeString('zh-HK', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const clockDate = `${nowTime.getFullYear()}-${String(nowTime.getMonth() + 1).padStart(2, '0')}-${String(nowTime.getDate()).padStart(2, '0')} 週${['日', '一', '二', '三', '四', '五', '六'][nowTime.getDay()]}`;
+
   const visualState: JarvisVisualState = errorFlash
     ? 'error'
     : recording
@@ -785,9 +852,9 @@ export function JarvisWorkspacePage() {
         <div className="jarvis-error-overlay pointer-events-none fixed inset-0 z-50 bg-rose-500/25" />
       )}
 
-      {/* 頂部列：發光膠囊模型下拉 + 環形儀表 + 狀態與效能模式 */}
-      <header className="jarvis-chamfer jarvis-corner-ticks relative z-10 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2">
-        <div className="flex items-center gap-2.5">
+      {/* 頂部列：左側狀態、中央系統時間、右側模型及控制 */}
+      <header className="jarvis-chamfer jarvis-corner-ticks relative z-10 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 xl:grid xl:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-2 text-cyan-300">
             <Sparkles className="h-4 w-4" />
             <span className="jarvis-font-display text-base font-bold tracking-wider">JARVIS 全息指揮艙</span>
@@ -819,16 +886,6 @@ export function JarvisWorkspacePage() {
 
           <button
             type="button"
-            onClick={() => void fetch('/api/jarvis/emergency-stop', { method: 'POST' })}
-            className="flex items-center gap-1 rounded border border-rose-500/60 bg-rose-600/20 px-2 py-1 text-xs font-semibold text-rose-200 hover:bg-rose-600/35"
-            title="緊急停止（Ctrl+Alt+Shift+J）"
-          >
-            <OctagonX className="h-3.5 w-3.5" />
-            <span className="hidden xl:inline">急停</span>
-          </button>
-
-          <button
-            type="button"
             onClick={() => {
               const next = !webSearchEnabled;
               setWebSearchEnabled(next);
@@ -850,7 +907,13 @@ export function JarvisWorkspacePage() {
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2 rounded-full border border-cyan-500/35 bg-slate-950/85 px-3.5 py-1 shadow-[0_0_12px_rgba(34,211,238,0.12)]">
+          <Clock className="h-4 w-4 text-cyan-400" />
+          <span className="jarvis-font-mono text-lg font-bold tracking-wider text-cyan-200 tabular-nums">{clockTime}</span>
+          <span className="jarvis-font-mono hidden text-[11px] text-slate-400 xl:inline">{clockDate}</span>
+        </div>
+
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
           <div className="flex items-center gap-2 rounded-full border border-cyan-400/45 bg-slate-950/90 px-3 py-1 shadow-[0_0_14px_rgba(34,211,238,0.16)]">
             <span
               className={`h-2 w-2 rounded-full ${
@@ -895,38 +958,6 @@ export function JarvisWorkspacePage() {
               })}
             </select>
           </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              setSettingsInitialTab('privacy');
-              setSettingsOpen(true);
-            }}
-            className={`flex items-center gap-1 rounded border px-2 py-1 text-xs font-medium transition ${
-              privacyMode === 'strict'
-                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
-                : privacyMode === 'guarded'
-                  ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200'
-                  : 'border-amber-500/50 bg-amber-500/15 text-amber-200'
-            }`}
-            title="私隱模式（點擊切換）"
-          >
-            <ShieldCheck className="h-3.5 w-3.5" />
-            <span className="hidden xl:inline">
-              {privacyMode === 'strict' ? '純本機' : privacyMode === 'guarded' ? '脫敏' : '標準'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void fetch('/api/jarvis/emergency-stop', { method: 'POST' })}
-            className="flex items-center gap-1 rounded border border-rose-500/60 bg-rose-600/20 px-2 py-1 text-xs font-semibold text-rose-200 hover:bg-rose-600/35"
-            title="緊急停止（Ctrl+Alt+Shift+J）"
-          >
-            <OctagonX className="h-3.5 w-3.5" />
-            <span className="hidden xl:inline">急停</span>
-          </button>
-
           <button
             type="button"
             onClick={() => {
@@ -952,44 +983,11 @@ export function JarvisWorkspacePage() {
 
           <button
             type="button"
-            onClick={toggleVoiceDisabled}
-            className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-              ttsMuted
-                ? 'border-rose-500/50 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
-                : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
-            }`}
-            title={ttsMuted ? '點擊開啟廣東話語音朗讀' : '點擊關閉廣東話語音朗讀'}
-          >
-            {ttsMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
-            <span>{ttsMuted ? '語音：關' : '語音：開'}</span>
-          </button>
-          <button
-            type="button"
             onClick={() => void runSelfCheck()}
             className="flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1.5 text-xs font-medium text-cyan-200 hover:bg-cyan-500/25"
           >
             <ShieldCheck className="h-3.5 w-3.5" />
             自檢
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setSettingsInitialTab('privacy');
-              setSettingsOpen(true);
-            }}
-            className={`flex items-center gap-1 rounded border px-2 py-1 text-xs font-medium transition ${
-              privacyMode === 'strict'
-                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
-                : privacyMode === 'guarded'
-                  ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200'
-                  : 'border-amber-500/50 bg-amber-500/15 text-amber-200'
-            }`}
-            title="私隱模式（點擊切換）"
-          >
-            <ShieldCheck className="h-3.5 w-3.5" />
-            <span className="hidden xl:inline">
-              {privacyMode === 'strict' ? '純本機' : privacyMode === 'guarded' ? '脫敏' : '標準'}
-            </span>
           </button>
 
           <button
@@ -1085,8 +1083,8 @@ export function JarvisWorkspacePage() {
       {/* 主工作區：左欄切換 + 中央檢視 + 右側 AI 助理 */}
       <div className="relative z-10 grid min-h-0 flex-1 grid-cols-12 gap-2.5">
         {/* 左側：工作區切換 + 未來感遙測 HUD + Webcam 手勢小窗 */}
-        <aside className="col-span-2 flex min-h-0 flex-col gap-2.5">
-          <div className="jarvis-chamfer jarvis-corner-ticks shrink-0 flex flex-col gap-1 p-2.5">
+        <aside className="z-10 col-span-2 flex min-h-0 flex-col gap-2.5 [container-name:sidebar] [container-type:size]">
+          <div className="jarvis-workspaces jarvis-chamfer jarvis-corner-ticks shrink-0 flex flex-col gap-1 p-2.5">
             <div className="jarvis-font-mono mb-1 text-[10px] font-semibold uppercase tracking-widest text-cyan-400/75">
               工作區切換
             </div>
@@ -1096,6 +1094,8 @@ export function JarvisWorkspacePage() {
               return (
                 <button
                   key={ws.id}
+                  title={ws.label}
+                  aria-label={ws.label}
                   type="button"
                   onClick={() => setWorkspace(ws.id)}
                   className={`relative flex items-center gap-2 rounded px-3 py-2 text-left text-xs font-semibold transition ${
@@ -1121,11 +1121,13 @@ export function JarvisWorkspacePage() {
           </div>
 
           <WebcamGesturePiP
+            projectionVisible={workspace === '3d' || (workspace === 'holo' && !(activeVisual && deckSubView === 'data'))}
             cameraOn={cameraOn}
             micOn={micOn}
             onToggleCamera={() => setCameraOn((v) => !v)}
             onToggleMic={() => setMicOn((v) => !v)}
             onGestureRotate={handleGestureRotate}
+            onGestureZoom={adjustZoom}
             onGestureExplode={handleGestureExplode}
             onGestureAssemble={handleGestureAssemble}
             onGestureWaveWorkspace={handleGestureWaveWorkspace}
@@ -1147,6 +1149,9 @@ export function JarvisWorkspacePage() {
               />
             ) : (
               <Viewport3D
+                zoom={zoom}
+                onZoom={adjustZoom}
+                cameraOn={cameraOn}
                 explodeTarget={explodeTarget}
                 rotateDelta={rotateDelta}
                 visualState={visualState}
@@ -1156,10 +1161,10 @@ export function JarvisWorkspacePage() {
                 headerBadge="全息指揮艙 // 核心投影台"
                 hasDataVisual={Boolean(activeVisual)}
                 onSwitchToData={() => setDeckSubView('data')}
-                onExplode={() => setExplodeTarget(1)}
-                onAssemble={() => setExplodeTarget(0)}
+                onExplosionChange={setExplodeTarget}
                 onRotateStep={() => setRotateDelta((p) => ({ dx: 0.9, dy: 0.1, seq: p.seq + 1 }))}
                 onResetRequest={() => {
+                  setZoom(1);
                   setExplodeTarget(0);
                   setRotateDelta((p) => ({ dx: 0, dy: 0, seq: p.seq + 1 }));
                 }}
@@ -1168,16 +1173,19 @@ export function JarvisWorkspacePage() {
           )}
           {workspace === '3d' && (
             <Viewport3D
+              zoom={zoom}
+              onZoom={adjustZoom}
+              cameraOn={cameraOn}
               explodeTarget={explodeTarget}
               rotateDelta={rotateDelta}
               visualState={visualState}
               performanceMode={effectivePerfMode}
               audioController={audioCtrlRef.current}
               micEnabled={micOn}
-              onExplode={() => setExplodeTarget(1)}
-              onAssemble={() => setExplodeTarget(0)}
+              onExplosionChange={setExplodeTarget}
               onRotateStep={() => setRotateDelta((p) => ({ dx: 0.9, dy: 0.1, seq: p.seq + 1 }))}
               onResetRequest={() => {
+                setZoom(1);
                 setExplodeTarget(0);
                 setRotateDelta((p) => ({ dx: 0, dy: 0, seq: p.seq + 1 }));
               }}
@@ -1352,6 +1360,10 @@ export function JarvisWorkspacePage() {
         onStartTalk={() => void handleStartTalk()}
         onStopTalk={() => void handleStopTalk()}
         stream={micStream}
+        wakeWordEnabled={wakeWordEnabled}
+        wakeWordListening={wakeWordListening}
+        wakeWord={wakeWordText}
+        onToggleWakeWord={toggleWakeWord}
       />
 
       <SettingsModal
@@ -1509,6 +1521,8 @@ export function JarvisWorkspacePage() {
         }}
         models={modelsData?.models ?? []}
         onPrivacyChanged={(m) => setPrivacyMode(m)}
+        wakeWordEnabled={wakeWordEnabled}
+        onToggleWakeWord={toggleWakeWord}
       />
 
       <PlanPreviewModal

@@ -785,6 +785,23 @@
   background-size: 44px 44px;
 }
 
+@container sidebar (height < 820px) {
+  .jarvis-workspaces button { padding-block: 3px; }
+  .jarvis-telemetry { gap: 4px; padding: 6px; }
+  .jarvis-meter { padding-block: 1px; margin-block: 2px; }
+  .jarvis-telemetry > button { padding-block: 2px; }
+}
+
+@container sidebar (height < 700px) {
+  .jarvis-workspaces { flex-direction: row; justify-content: space-evenly; padding: 6px; }
+  .jarvis-workspaces > div, .jarvis-workspaces button span { display: none; }
+  .jarvis-workspaces button { padding: 5px 3px; }
+}
+
+@container sidebar (width < 205px) {
+  .jarvis-meter-detail { display: none; }
+}
+
 .jarvis-chamfer {
   position: relative;
   clip-path: polygon(

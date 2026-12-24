@@ -15,13 +15,14 @@ import httpx
 import uvicorn
 
 from .lifecycle import (
+    apply_taskbar_branding,
     enable_kill_children_on_exit,
     find_app_browser_pids,
     install_console_close_handler,
     start_parent_death_watcher,
 )
 
-from ultron.jarvis_desktop.config import apply_local_only_env, load_config, load_state
+from ultron.jarvis_desktop.config import PROJECT_ROOT, apply_local_only_env, load_config, load_state
 
 
 def _ensure_stdio_for_pythonw() -> None:
@@ -52,6 +53,25 @@ def _port_open(host: str, port: int) -> bool:
             return True
     except OSError:
         return False
+
+
+def _start_branding_thread(profile_dir: str) -> None:
+    exe_path = str(PROJECT_ROOT / "JarvisDesktop.exe")
+    ico_path = str(PROJECT_ROOT / "frontend" / "src-tauri" / "icons" / "icon.ico")
+
+    def _run() -> None:
+        branded = False
+        for _ in range(30):
+            if apply_taskbar_branding(profile_dir, exe_path=exe_path, ico_path=ico_path) > 0:
+                branded = True
+                break
+            time.sleep(0.5)
+        if branded:
+            for delay in (1.5, 2.0, 2.5):
+                time.sleep(delay)
+                apply_taskbar_branding(profile_dir, exe_path=exe_path, ico_path=ico_path)
+
+    threading.Thread(target=_run, daemon=True, name="jarvis-taskbar-brand").start()
 
 
 def _open_fullscreen_browser(url: str, *, wait_host: str | None = None, wait_port: int | None = None) -> None:
@@ -88,6 +108,7 @@ def _open_fullscreen_browser(url: str, *, wait_host: str | None = None, wait_por
                 ],
                 creationflags=flags,
             )  # noqa: S603
+            _start_branding_thread(profile_dir)
             return
     webbrowser.open(url)
 

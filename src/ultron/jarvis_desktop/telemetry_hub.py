@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
 import time
 from pathlib import Path
@@ -12,6 +13,8 @@ import psutil
 
 from ultron.jarvis_desktop.config import load_config, resolve_path
 
+logger = logging.getLogger(__name__)
+
 
 class TelemetryHub:
     def __init__(self, cfg: dict[str, Any] | None = None) -> None:
@@ -20,6 +23,27 @@ class TelemetryHub:
         self._prev_net_ts = time.monotonic()
         self._prev_disk = psutil.disk_io_counters()
         self._prev_disk_ts = time.monotonic()
+        self._nvml = None
+        self._gpu_handle = None
+        self._gpu_fallback: dict[str, Any] | None = None
+        self._gpu_fallback_at = float("-inf")
+        try:
+            import pynvml
+        except ImportError as exc:
+            logger.debug("NVML unavailable; using nvidia-smi fallback: %s", exc)
+        else:
+            try:
+                pynvml.nvmlInit()
+            except pynvml.NVMLError as exc:
+                logger.debug("NVML unavailable; using nvidia-smi fallback: %s", exc)
+            else:
+                try:
+                    self._gpu_handle = pynvml.nvmlDeviceGetHandleByIndex(0)
+                except pynvml.NVMLError as exc:
+                    pynvml.nvmlShutdown()
+                    logger.debug("No NVML GPU found: %s", exc)
+                else:
+                    self._nvml = pynvml
         psutil.cpu_percent(interval=None)
 
     def _agent_status_path(self) -> Path:
@@ -99,6 +123,36 @@ class TelemetryHub:
         return data
 
     def query_gpu(self) -> dict[str, Any]:
+        if self._nvml is not None and self._gpu_handle is not None:
+            nvml = self._nvml
+            try:
+                name = nvml.nvmlDeviceGetName(self._gpu_handle)
+                if isinstance(name, bytes):
+                    name = name.decode("utf-8", errors="replace")
+                util = nvml.nvmlDeviceGetUtilizationRates(self._gpu_handle).gpu
+                temp = nvml.nvmlDeviceGetTemperature(
+                    self._gpu_handle, nvml.NVML_TEMPERATURE_GPU
+                )
+                memory = nvml.nvmlDeviceGetMemoryInfo(self._gpu_handle)
+                used = memory.used // (1024 * 1024)
+                total = memory.total // (1024 * 1024)
+                free = memory.free // (1024 * 1024)
+                return {
+                    "gpu_name": name,
+                    "gpu": util,
+                    "gpu_temp": temp,
+                    "vram_used_mib": used,
+                    "vram_total_mib": total,
+                    "vram_free_mib": free,
+                    "gpuText": f"{temp}°C · VRAM {used}/{total} MiB",
+                }
+            except nvml.NVMLError as exc:
+                logger.warning("NVML GPU metrics unavailable: %s", exc)
+
+        now = time.monotonic()
+        if self._gpu_fallback is not None and now - self._gpu_fallback_at < 2:
+            return self._gpu_fallback
+        self._gpu_fallback_at = now
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
             out = subprocess.check_output(
@@ -114,7 +168,7 @@ class TelemetryHub:
             if out:
                 parts = [p.strip() for p in out.splitlines()[0].split(",")]
                 if len(parts) >= 6:
-                    return {
+                    self._gpu_fallback = {
                         "gpu_name": parts[0],
                         "gpu": int(float(parts[1])),
                         "gpu_temp": int(float(parts[2])),
@@ -123,9 +177,10 @@ class TelemetryHub:
                         "vram_free_mib": int(float(parts[5])),
                         "gpuText": f"{parts[2]}°C · VRAM {parts[3]}/{parts[4]} MiB",
                     }
-        except Exception:
-            pass
-        return {
+                    return self._gpu_fallback
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            logger.debug("nvidia-smi GPU metrics unavailable: %s", exc)
+        self._gpu_fallback = {
             "gpu_name": "未偵測",
             "gpu": 0,
             "gpu_temp": None,
@@ -134,6 +189,7 @@ class TelemetryHub:
             "vram_free_mib": 0,
             "gpuText": "無法取得 GPU 資訊",
         }
+        return self._gpu_fallback
 
     def collect_metrics(self) -> dict[str, Any]:
         cpu = round(psutil.cpu_percent(interval=None))

@@ -3,6 +3,7 @@ import { FolderLock, Globe, Mic, Plus, RefreshCw, Settings, Trash2, Volume2 } fr
 import { AutoRoutePanel } from './AutoRoutePanel';
 import { MemoryPanel } from './MemoryPanel';
 import { PrivacyPanel } from './PrivacyPanel';
+import { ProtonVpnPanel } from './ProtonVpnPanel';
 import { RoutinesPanel } from './RoutinesPanel';
 import type { LocalModelItem, PrivacyMode, TTSStatus } from './types';
 
@@ -58,6 +59,8 @@ interface SettingsModalProps {
   onChangeVadSensitivity?: (v: number) => void;
   models?: LocalModelItem[];
   onPrivacyChanged?: (m: PrivacyMode) => void;
+  wakeWordEnabled?: boolean;
+  onToggleWakeWord?: () => void;
 }
 
 type TabId = 'audio' | 'cloud' | 'search' | 'folders' | 'privacy' | 'memory' | 'routines';
@@ -99,6 +102,8 @@ export function SettingsModal({
   onChangeVadSensitivity,
   models = [],
   onPrivacyChanged,
+  wakeWordEnabled = true,
+  onToggleWakeWord,
 }: SettingsModalProps) {
   const [tab, setTab] = useState<TabId>('audio');
   const [copiedPath, setCopiedPath] = useState(false);
@@ -112,6 +117,27 @@ export function SettingsModal({
   const [searchTestResult, setSearchTestResult] = useState('');
   const [keyDrafts, setKeyDrafts] = useState<Record<string, string>>({});
   const [modelDrafts, setModelDrafts] = useState<Record<string, string>>({});
+  const [vpnStatus, setVpnStatus] = useState<{
+    provider: string;
+    enabled: boolean;
+    region: string;
+    installed: boolean;
+    running: boolean;
+  } | null>(null);
+  const [vpnActionResult, setVpnActionResult] = useState('');
+
+  const refreshVpnStatus = useCallback(async () => {
+    try {
+      const r = await fetch('/api/jarvis/vpn/status');
+      if (r.ok) setVpnStatus(await r.json());
+    } catch {
+      setVpnStatus(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (open && tab === 'cloud') void refreshVpnStatus();
+  }, [open, tab, refreshVpnStatus]);
 
   const scanDevices = useCallback(async (requestPerm = false) => {
     try {
@@ -401,6 +427,21 @@ export function SettingsModal({
               <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/70 p-3.5">
                 <div className="font-bold text-cyan-200">免提連續對話</div>
                 <div className="flex items-center justify-between text-xs">
+                  <span className="text-slate-300">本機喚醒詞「Jarvis」（0 VRAM・離線）</span>
+                  <button
+                    type="button"
+                    onClick={onToggleWakeWord}
+                    className={`rounded-lg px-3 py-1 text-xs font-semibold ${
+                      wakeWordEnabled ? 'bg-emerald-600 text-white' : 'border border-slate-700 bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    {wakeWordEnabled ? '已開啟' : '已關閉'}
+                  </button>
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  講「Jarvis」停頓即開始聆聽，或一口氣講「Jarvis 今日天氣點樣」直接執行。
+                </div>
+                <div className="flex items-center justify-between text-xs">
                   <span className="text-slate-300">連續對話模式（播完自動繼續聽）</span>
                   <button
                     type="button"
@@ -446,6 +487,63 @@ export function SettingsModal({
 
           {tab === 'cloud' && (
             <div className="space-y-4">
+              <ProtonVpnPanel />
+              <div className="space-y-2.5 rounded-xl border border-cyan-500/30 bg-cyan-950/15 p-3.5">
+                <div className="flex items-center justify-between">
+                  <div className="font-bold text-cyan-300">VPN：hide.me（美國區域）</div>
+                  <span className={`rounded-full px-2 py-0.5 text-[10px] ${
+                    vpnStatus?.running ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'
+                  }`}>
+                    {vpnStatus?.running ? '用戶端運行中' : vpnStatus?.installed ? '用戶端已安裝' : '未偵測到用戶端'}
+                  </span>
+                </div>
+                <p className="text-[11px] leading-relaxed text-slate-300">
+                  Gemini API 可能因區域或供應商政策而限制。開啟 hide.me 後，請手動連接到 United States（美國）伺服器；
+                  此頁只負責開啟官方用戶端及記錄偏好，不會讀取或儲存 hide.me 帳號密碼。
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setVpnActionResult('正在開啟 hide.me...');
+                      const r = await fetch('/api/jarvis/vpn/open', { method: 'POST' });
+                      const d = await r.json().catch(() => ({}));
+                      setVpnActionResult(d.detail || (r.ok ? '已開啟 hide.me' : '無法開啟 hide.me'));
+                      await refreshVpnStatus();
+                    }}
+                    className="rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25"
+                  >
+                    開啟 hide.me 並選用美國
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !vpnStatus?.enabled;
+                      void fetch('/api/jarvis/vpn/preferences', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ vpn_enabled: next, vpn_region: 'United States' }),
+                      }).then(refreshVpnStatus);
+                    }}
+                    className={`rounded-lg px-3 py-1.5 text-[11px] font-semibold ${
+                      vpnStatus?.enabled
+                        ? 'border border-emerald-500/40 bg-emerald-500/20 text-emerald-300'
+                        : 'border border-slate-700 bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    {vpnStatus?.enabled ? '美國 VPN 偏好已啟用' : '啟用美國 VPN 偏好'}
+                  </button>
+                </div>
+                {vpnActionResult && (
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-2 text-[11px] text-slate-300">
+                    {vpnActionResult}
+                  </div>
+                )}
+                <div className="text-[10px] text-slate-500">
+                  建議在 hide.me 開啟 Kill Switch；Gemini 使用時保留 VPN 連線，切換後再次測試 API。
+                </div>
+              </div>
+
               <div className="space-y-2 rounded-xl border border-emerald-500/30 bg-emerald-950/15 p-3.5">
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-emerald-300">Chrome 桌面／分頁橋接（香港免 API Key 推薦）</span>

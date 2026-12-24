@@ -1,10 +1,13 @@
 import { useEffect, useRef } from 'react';
-import { BarChart3 } from 'lucide-react';
+import { BarChart3, Minus, Plus, RotateCcw } from 'lucide-react';
 import * as THREE from 'three';
 import type { AudioReactiveController } from './audioReactive';
 import type { JarvisVisualState } from './types';
 
 interface Viewport3DProps {
+  zoom: number;
+  onZoom: (factor: number) => void;
+  cameraOn: boolean;
   explodeTarget: number; // 0 = 合體, 1 = 爆炸分解
   rotateDelta: { dx: number; dy: number; seq: number };
   visualState?: JarvisVisualState;
@@ -14,8 +17,7 @@ interface Viewport3DProps {
   headerBadge?: string;
   hasDataVisual?: boolean;
   onSwitchToData?: () => void;
-  onExplode?: () => void;
-  onAssemble?: () => void;
+  onExplosionChange: (amount: number) => void;
   onRotateStep?: () => void;
   onResetRequest?: () => void;
 }
@@ -49,6 +51,9 @@ function seededRandom(seed: number): () => number {
 }
 
 export function Viewport3D({
+  zoom,
+  onZoom,
+  cameraOn,
   explodeTarget,
   rotateDelta,
   visualState = 'idle',
@@ -58,15 +63,15 @@ export function Viewport3D({
   headerBadge,
   hasDataVisual = false,
   onSwitchToData,
-  onExplode,
-  onAssemble,
+  onExplosionChange,
   onRotateStep,
   onResetRequest,
 }: Viewport3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const explodeRef = useRef(explodeTarget);
   const targetRotRef = useRef({ x: 0.16, y: 0.4 });
-  const zoomRef = useRef(7.2);
+  const zoomRef = useRef(zoom);
+  const manualRotation = useRef(false);
   const stateRef = useRef<JarvisVisualState>(visualState);
   const audioRef = useRef<AudioReactiveController | null>(audioController);
   const micEnabledRef = useRef(micEnabled);
@@ -74,7 +79,13 @@ export function Viewport3D({
 
   useEffect(() => {
     explodeRef.current = explodeTarget;
+    lastInteractAtRef.current = performance.now();
   }, [explodeTarget]);
+
+  useEffect(() => {
+    zoomRef.current = zoom;
+    lastInteractAtRef.current = performance.now();
+  }, [zoom]);
 
   useEffect(() => {
     stateRef.current = visualState;
@@ -90,6 +101,8 @@ export function Viewport3D({
 
   useEffect(() => {
     if (rotateDelta.seq > 0) {
+      manualRotation.current = !!(rotateDelta.dx || rotateDelta.dy);
+      if (!manualRotation.current) targetRotRef.current = { x: 0.16, y: 0.4 };
       targetRotRef.current.y += rotateDelta.dx;
       targetRotRef.current.x = Math.max(-1.1, Math.min(1.1, targetRotRef.current.x + rotateDelta.dy));
       lastInteractAtRef.current = performance.now();
@@ -107,7 +120,8 @@ export function Viewport3D({
     scene.background = new THREE.Color('#030916');
 
     const camera = new THREE.PerspectiveCamera(45, el.clientWidth / Math.max(1, el.clientHeight), 0.1, 100);
-    camera.position.set(0, 0.72, zoomRef.current);
+    camera.position.set(0, 0.85, 9);
+    camera.lookAt(0, 0, 0);
 
     const renderer = new THREE.WebGLRenderer({ antialias: !isPerf, alpha: false, powerPreference: 'low-power' });
     renderer.setPixelRatio(isPerf ? 1 : Math.min(window.devicePixelRatio, 1.5));
@@ -120,13 +134,14 @@ export function Viewport3D({
 
     // 投影台網格地板 + 光錐 + 地面雙光圈
     const grid = new THREE.GridHelper(16, 24, '#0ea5e9', '#071c36');
+    disposables.push(grid);
     grid.position.y = -2.45;
     scene.add(grid);
 
     const coneMat = new THREE.MeshBasicMaterial({
       color: '#0ea5e9',
       transparent: true,
-      opacity: 0.07,
+      opacity: 0.035,
       side: THREE.DoubleSide,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -408,7 +423,6 @@ export function Viewport3D({
     root.add(dustGroup);
     const dustCount = isPerf ? 240 : 820;
     const dustBase = new Float32Array(dustCount * 3);
-    const dustPos = new Float32Array(dustCount * 3);
     for (let i = 0; i < dustCount; i++) {
       const r = 1.95 + rand() * 0.8;
       const theta = rand() * Math.PI * 2;
@@ -419,12 +433,9 @@ export function Viewport3D({
       dustBase[i * 3] = x;
       dustBase[i * 3 + 1] = y;
       dustBase[i * 3 + 2] = z;
-      dustPos[i * 3] = x;
-      dustPos[i * 3 + 1] = y;
-      dustPos[i * 3 + 2] = z;
     }
     const dustGeo = new THREE.BufferGeometry();
-    const dustAttr = new THREE.BufferAttribute(dustPos, 3);
+    const dustAttr = new THREE.BufferAttribute(dustBase, 3);
     dustGeo.setAttribute('position', dustAttr);
     const dustMat = new THREE.PointsMaterial({
       map: glowTex,
@@ -435,7 +446,8 @@ export function Viewport3D({
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    dustGroup.add(new THREE.Points(dustGeo, dustMat));
+    const dust = new THREE.Points(dustGeo, dustMat);
+    dustGroup.add(dust);
 
     const arcSegs: number[] = [];
     const arcTotal = isPerf ? 45 : 150;
@@ -462,36 +474,43 @@ export function Viewport3D({
     disposables.push(dustGeo, dustMat, outerArcGeo, outerArcMat);
 
     // 滑鼠拖曳與滾輪縮放
-    let dragging = false;
+    let pointer: number | null = null;
     let lastX = 0;
     let lastY = 0;
     const onDown = (e: PointerEvent) => {
-      dragging = true;
+      if (pointer !== null || e.button !== 0) return;
+      pointer = e.pointerId;
+      dom.setPointerCapture(pointer);
       lastX = e.clientX;
       lastY = e.clientY;
       lastInteractAtRef.current = performance.now();
     };
     const onMove = (e: PointerEvent) => {
-      if (!dragging) return;
+      if (pointer !== e.pointerId) return;
+      manualRotation.current = true;
       targetRotRef.current.y += (e.clientX - lastX) * 0.008;
       targetRotRef.current.x = Math.max(-1.1, Math.min(1.1, targetRotRef.current.x + (e.clientY - lastY) * 0.008));
       lastX = e.clientX;
       lastY = e.clientY;
       lastInteractAtRef.current = performance.now();
     };
-    const onUp = () => {
-      dragging = false;
+    const onUp = (e: PointerEvent) => {
+      if (pointer !== e.pointerId) return;
+      pointer = null;
       lastInteractAtRef.current = performance.now();
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      zoomRef.current = Math.max(3.8, Math.min(12, zoomRef.current + e.deltaY * 0.004));
+      const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientHeight : 1);
+      onZoom(Math.exp(-Math.max(-200, Math.min(200, delta)) * 0.0015));
     };
 
     const dom = renderer.domElement;
+    dom.style.touchAction = 'none';
     dom.addEventListener('pointerdown', onDown);
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    dom.addEventListener('lostpointercapture', onUp);
     dom.addEventListener('wheel', onWheel, { passive: false });
 
     const ro = new ResizeObserver(() => {
@@ -504,19 +523,44 @@ export function Viewport3D({
     });
     ro.observe(el);
 
+    // One batched set of streaks travels out with the wave and reverses on assembly.
+    const streaks: number[] = [];
+    for (let i = 0; i < (isPerf ? 48 : 180); i++) {
+      const direction = new THREE.Vector3().setFromSphericalCoords(
+        0.75 + rand() * 0.25, Math.acos(2 * rand() - 1), rand() * Math.PI * 2,
+      );
+      streaks.push(...direction.toArray(), ...direction.multiplyScalar(1.05 + rand() * 0.24).toArray());
+    }
+    const waveGeo = new THREE.BufferGeometry();
+    waveGeo.setAttribute('position', new THREE.Float32BufferAttribute(streaks, 3));
+    const waveMat = new THREE.LineBasicMaterial({
+      color: '#a5f3fc', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
+    });
+    const wave = new THREE.LineSegments(waveGeo, waveMat);
+    root.add(wave);
+    disposables.push(waveGeo, waveMat);
+
     let currentExplode = explodeRef.current;
     let raf = 0;
-    let frameCount = 0;
+    let lastFrame = performance.now();
     const errRed = new THREE.Color('#f43f5e');
     const coreCol1 = new THREE.Color('#e0f7ff');
     const coreCol2 = new THREE.Color('#38bdf8');
 
     const animate = () => {
       raf = requestAnimationFrame(animate);
-      frameCount += 1;
-      if (isPerf && !dragging && frameCount % 16 !== 0) return;
-
       const now = performance.now();
+      const remaining = explodeRef.current - currentExplode;
+      if (isPerf && !remaining && pointer === null && now - lastInteractAtRef.current > 600 && now - lastFrame < 240) return;
+      const dt = Math.min(0.1, (now - lastFrame) / 1000);
+      lastFrame = now;
+      const ease = 1 - Math.exp(-14 * dt);
+      currentExplode += THREE.MathUtils.clamp(remaining, -dt * 1.4, dt * 1.4);
+      const burst = Math.sin(Math.PI * currentExplode);
+      wave.visible = burst > 0.001;
+      wave.scale.setScalar(0.45 + currentExplode * 3.7);
+      waveMat.opacity = burst * 0.72;
+      coreGroup.scale.setScalar(1 + burst * 0.35);
       const st = stateRef.current;
       const audio = audioRef.current
         ? audioRef.current.sample(now, micEnabledRef.current)
@@ -550,8 +594,11 @@ export function Viewport3D({
         const rg = rings[i];
         rg.group.rotation.z += rg.speed * rg.dir * speedMult;
         rg.lineMat.opacity = Math.min(1, 0.68 + audio.level * 0.28 + brightBoost);
-        const exScale = 1 + currentExplode * (0.28 + i * 0.11);
-        rg.group.scale.set(exScale, exScale, exScale);
+        const stage = THREE.MathUtils.smoothstep(currentExplode, i * 0.085, 0.575 + i * 0.085);
+        const offset = i - (rings.length - 1) / 2;
+        rg.group.position.set(offset * stage * 0.42, offset * stage * 0.92, rg.dir * stage * 0.55);
+        rg.group.rotation.x = THREE.MathUtils.lerp(ringSpecs[i].rx, Math.PI / 2, stage);
+        rg.group.scale.setScalar(1 + stage * 0.25);
       }
 
       if (!isPerf) {
@@ -562,28 +609,22 @@ export function Viewport3D({
 
       // 外圍光塵隨高頻音量＋爆炸分解向外擴散
       const dustExpand = 1 + currentExplode * 0.62 + audio.high * 0.16;
-      for (let i = 0; i < dustCount * 3; i++) {
-        dustPos[i] = dustBase[i] * dustExpand;
-      }
-      dustAttr.needsUpdate = true;
+      dust.scale.setScalar(dustExpand);
 
-      currentExplode += (explodeRef.current - currentExplode) * 0.1;
-      const latScale = 1 + currentExplode * 0.45;
+      const latScale = 1 + THREE.MathUtils.smoothstep(currentExplode, 0.15, 0.85) * 0.45;
       latticeGroup.scale.set(latScale, latScale, latScale);
-      const neuScale = 1 + currentExplode * 0.52;
+      const neuScale = 1 + THREE.MathUtils.smoothstep(currentExplode, 0, 0.65) * 0.52;
       neuralGroup.scale.set(neuScale, neuScale, neuScale);
 
-      // 鬆手後緩慢回正並恢復自轉
-      if (!dragging && now - lastInteractAtRef.current > 650) {
-        targetRotRef.current.x += (0.16 - targetRotRef.current.x) * 0.035;
-        if (!isPerf) {
-          targetRotRef.current.y += st === 'thinking' ? 0.0055 : 0.0016;
-        }
+      if (!manualRotation.current && pointer === null && !isPerf && now - lastInteractAtRef.current > 650) {
+        targetRotRef.current.y += (st === 'thinking' ? 0.33 : 0.096) * dt;
       }
 
-      root.rotation.y += (targetRotRef.current.y - root.rotation.y) * 0.12;
-      root.rotation.x += (targetRotRef.current.x - root.rotation.x) * 0.12;
-      camera.position.z += (zoomRef.current - camera.position.z) * 0.12;
+      root.rotation.y += (targetRotRef.current.y - root.rotation.y) * ease;
+      root.rotation.x += (targetRotRef.current.x - root.rotation.x) * ease;
+      const fit = Math.min(1, camera.aspect) / (1 + currentExplode * 0.46);
+      camera.zoom += (zoomRef.current * fit - camera.zoom) * ease;
+      camera.updateProjectionMatrix();
       renderer.render(scene, camera);
     };
     animate();
@@ -594,21 +635,22 @@ export function Viewport3D({
       dom.removeEventListener('pointerdown', onDown);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      dom.removeEventListener('lostpointercapture', onUp);
       dom.removeEventListener('wheel', onWheel);
       for (const d of disposables) d.dispose();
       renderer.dispose();
     };
-  }, [performanceMode]);
+  }, [performanceMode, onZoom]);
 
   return (
     <div className="jarvis-chamfer jarvis-corner-ticks relative h-full w-full overflow-hidden">
       <div ref={mountRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
 
-      {/* 全息同心刻度環與掃描線 */}
+      {/* 全息同心刻度環 */}
       <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
         <svg
           viewBox="0 0 300 300"
-          className={`h-72 w-72 opacity-20 ${
+          className={`h-[84%] w-[84%] opacity-40 ${
             performanceMode
               ? ''
               : visualState === 'thinking'
@@ -619,14 +661,14 @@ export function Viewport3D({
           <circle cx="150" cy="150" r="134" fill="none" stroke="rgba(var(--deck-rgb),0.55)" strokeWidth="1" strokeDasharray="4 8" />
           <circle cx="150" cy="150" r="112" fill="none" stroke="rgba(var(--deck-rgb),0.35)" strokeWidth="0.75" strokeDasharray="18 10" />
         </svg>
-        {!performanceMode && (
-          <div className="jarvis-scan-y absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-transparent via-cyan-400/10 to-transparent" />
-        )}
+        <div className="absolute inset-x-4 top-1/2 flex justify-between text-cyan-400/60">
+          <span>⊢</span><span>⊣</span>
+        </div>
       </div>
 
       <div className="jarvis-font-mono pointer-events-none absolute left-3 top-3 flex items-center gap-2 rounded border border-cyan-500/30 bg-slate-950/80 px-2.5 py-1 text-[11px] text-cyan-200">
         <span className="inline-block h-2 w-2 rounded-full bg-cyan-400" />
-        <span>{headerBadge || '全息神經核心投影台'} · {explodeTarget > 0.5 ? '已爆炸分解' : '已合體'}</span>
+        <span>{headerBadge || '全息神經核心投影台'} · {explodeTarget ? `分解 ${Math.round(explodeTarget * 100)}%` : '已合體'}</span>
       </div>
 
       {hasDataVisual && onSwitchToData && (
@@ -640,19 +682,39 @@ export function Viewport3D({
         </button>
       )}
 
-      <div className="absolute bottom-3 left-3 flex items-center gap-1.5 rounded border border-cyan-500/30 bg-slate-950/85 p-1 text-xs">
-        <button type="button" onClick={onExplode} className="rounded px-2.5 py-1 font-medium text-amber-200 hover:bg-amber-500/20">
+      <div className="absolute bottom-3 left-[22%] right-2 flex flex-col items-center gap-2 2xl:right-[22%]">
+        <div className="pointer-events-none rounded bg-slate-950/75 px-2 py-1 text-center text-[11px] text-cyan-100/80">
+          {cameraOn ? '單手捏合拖動旋轉 · 雙手捏合拉開放大、收近縮小' : '拖動旋轉 · 滾輪縮放 · 開啟手勢鏡頭即可隔空操控'}
+        </div>
+        <label className="flex w-full max-w-xs items-center gap-3 rounded-lg border border-cyan-500/20 bg-slate-950/90 px-3 py-1 text-xs text-cyan-100">
+          分解程度
+          <input type="range" min="0" max="100" aria-label="分解程度" value={Math.round(explodeTarget * 100)}
+            onChange={(event) => onExplosionChange(event.currentTarget.valueAsNumber / 100)}
+            className="min-w-0 flex-1 cursor-ew-resize accent-cyan-300" />
+          <span className="w-9 text-right font-mono text-cyan-300">{Math.round(explodeTarget * 100)}%</span>
+        </label>
+        <div className="flex flex-wrap items-center justify-center gap-1 rounded-xl border border-cyan-500/30 bg-slate-950/90 p-1.5 text-xs shadow-lg">
+        <button type="button" aria-label="縮小" disabled={zoom <= 0.5} onClick={() => onZoom(1 / 1.2)} className="rounded p-1.5 text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-30">
+          <Minus className="h-4 w-4" />
+        </button>
+        <output className="jarvis-font-mono w-12 text-center font-bold text-cyan-200">{Math.round(zoom * 100)}%</output>
+        <button type="button" aria-label="放大" disabled={zoom >= 3} onClick={() => onZoom(1.2)} className="rounded p-1.5 text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-30">
+          <Plus className="h-4 w-4" />
+        </button>
+        <span className="mx-1 h-4 border-l border-cyan-500/30" />
+        <button type="button" onClick={() => onExplosionChange(1)} className="rounded px-2.5 py-1 font-medium text-amber-200 hover:bg-amber-500/20">
           爆炸分解
         </button>
-        <button type="button" onClick={onAssemble} className="rounded px-2.5 py-1 font-medium text-emerald-200 hover:bg-emerald-500/20">
+        <button type="button" onClick={() => onExplosionChange(0)} className="rounded px-2.5 py-1 font-medium text-emerald-200 hover:bg-emerald-500/20">
           合體復原
         </button>
         <button type="button" onClick={onRotateStep} className="rounded px-2.5 py-1 font-medium text-cyan-200 hover:bg-cyan-500/20">
           旋轉
         </button>
-        <button type="button" onClick={onResetRequest} className="rounded px-2.5 py-1 font-medium text-slate-300 hover:bg-slate-700/50">
-          重置
+        <button type="button" onClick={onResetRequest} className="flex items-center gap-1 rounded px-2.5 py-1 font-medium text-slate-300 hover:bg-slate-700/50">
+          <RotateCcw className="h-3.5 w-3.5" />重置
         </button>
+        </div>
       </div>
     </div>
   );

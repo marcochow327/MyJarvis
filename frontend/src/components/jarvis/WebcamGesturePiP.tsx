@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
-import { Camera, CameraOff, Mic, MicOff } from 'lucide-react';
+import { FilesetResolver, HandLandmarker, ImageSegmenter } from '@mediapipe/tasks-vision';
+import { Camera, CameraOff, Mic, MicOff, Sparkles } from 'lucide-react';
+import { drawFuturisticSpaceBackdrop } from './futuristicBackdrop';
+import { createHandControls } from './handControls';
 
 interface WebcamGesturePiPProps {
   cameraOn: boolean;
+  projectionVisible: boolean;
   micOn: boolean;
   onToggleCamera: () => void;
   onToggleMic: () => void;
   onGestureRotate: (dx: number, dy: number) => void;
+  onGestureZoom: (factor: number) => void;
   onGestureExplode: () => void;
   onGestureAssemble: () => void;
   onGestureWaveWorkspace: () => void;
@@ -24,10 +28,12 @@ const CONNECTIONS: [number, number][] = [
 
 export function WebcamGesturePiP({
   cameraOn,
+  projectionVisible,
   micOn,
   onToggleCamera,
   onToggleMic,
   onGestureRotate,
+  onGestureZoom,
   onGestureExplode,
   onGestureAssemble,
   onGestureWaveWorkspace,
@@ -38,25 +44,33 @@ export function WebcamGesturePiP({
   const [gestureLabel, setGestureLabel] = useState('無');
   const [errorKind, setErrorKind] = useState<'none' | 'permission' | 'device'>('none');
   const [retrySeq, setRetrySeq] = useState(0);
-  const lastPinchRef = useRef<{ x: number; y: number } | null>(null);
-  const lastCooldownRef = useRef<number>(0);
-  const palmHistoryRef = useRef<number[]>([]);
+  const [virtualBg, setVirtualBg] = useState(() => localStorage.getItem('jarvis_cam_virtual_bg') !== 'false');
+  const [segmenterReady, setSegmenterReady] = useState(false);
+  const virtualBgRef = useRef(virtualBg);
+  useEffect(() => {
+    virtualBgRef.current = virtualBg;
+  }, [virtualBg]);
+  const prevHandPtsRef = useRef<{ x: number; y: number }[]>([]);
   const lastLabelRef = useRef<string>('無');
   const callbacksRef = useRef({
     onGestureRotate,
+    onGestureZoom,
     onGestureExplode,
     onGestureAssemble,
     onGestureWaveWorkspace,
+    projectionVisible,
   });
 
   useEffect(() => {
     callbacksRef.current = {
+      projectionVisible,
       onGestureRotate,
+      onGestureZoom,
       onGestureExplode,
       onGestureAssemble,
       onGestureWaveWorkspace,
     };
-  }, [onGestureRotate, onGestureExplode, onGestureAssemble, onGestureWaveWorkspace]);
+  }, [onGestureRotate, onGestureZoom, onGestureExplode, onGestureAssemble, onGestureWaveWorkspace, projectionVisible]);
 
   const updateLabel = (next: string) => {
     if (lastLabelRef.current !== next) {
@@ -68,8 +82,10 @@ export function WebcamGesturePiP({
   useEffect(() => {
     if (!cameraOn) {
       setErrorKind('none');
+      setSegmenterReady(false);
+      prevHandPtsRef.current = [];
       setStatusText('鏡頭已關閉・手勢已停止');
-      setGestureLabel('已停止');
+      updateLabel('已停止');
       const v = videoRef.current;
       if (v && v.srcObject) {
         const stream = v.srcObject as MediaStream;
@@ -87,7 +103,11 @@ export function WebcamGesturePiP({
     let cancelled = false;
     let raf = 0;
     let landmarker: HandLandmarker | null = null;
+    let segmenter: ImageSegmenter | null = null;
     let stream: MediaStream | null = null;
+    setSegmenterReady(false);
+    const controls = createHandControls();
+    let labelUntil = 0;
 
     const start = async () => {
       try {
@@ -111,7 +131,7 @@ export function WebcamGesturePiP({
               delegate: 'GPU',
             },
             runningMode: 'VIDEO',
-            numHands: 1,
+            numHands: 2,
           });
         } catch {
           landmarker = await HandLandmarker.createFromOptions(vision, {
@@ -120,11 +140,65 @@ export function WebcamGesturePiP({
               delegate: 'CPU',
             },
             runningMode: 'VIDEO',
-            numHands: 1,
+            numHands: 2,
           });
         }
-        if (cancelled) return;
-        setStatusText('手勢追蹤運行中（本機）');
+        if (cancelled) {
+          landmarker.close();
+          return;
+        }
+
+        try {
+          segmenter = await ImageSegmenter.createFromOptions(vision, {
+            baseOptions: {
+              modelAssetPath: '/mediapipe/selfie_segmenter_landscape.tflite',
+              delegate: 'GPU',
+            },
+            runningMode: 'VIDEO',
+            outputConfidenceMasks: true,
+            outputCategoryMask: false,
+          });
+        } catch {
+          try {
+            segmenter = await ImageSegmenter.createFromOptions(vision, {
+              baseOptions: {
+                modelAssetPath: '/mediapipe/selfie_segmenter_landscape.tflite',
+                delegate: 'CPU',
+              },
+              runningMode: 'VIDEO',
+              outputConfidenceMasks: true,
+              outputCategoryMask: false,
+            });
+          } catch {
+            segmenter = null;
+          }
+        }
+        if (cancelled) {
+          landmarker.close();
+          segmenter?.close();
+          return;
+        }
+
+        const labels = segmenter?.getLabels() ?? [];
+        let personIdx = 1;
+        let invertSingle = false;
+        if (labels.length >= 2) {
+          const found = labels.findIndex((l) => /person|selfie|foreground/i.test(l));
+          if (found >= 0) personIdx = found;
+        } else if (labels.length === 1) {
+          personIdx = 0;
+          invertSingle = /background/i.test(labels[0]);
+        }
+        if (segmenter) setSegmenterReady(true);
+        setStatusText(segmenter && virtualBgRef.current ? '虛擬空間手勢追蹤中（本機）' : '手勢追蹤運行中（本機）');
+
+        const maskCanvas = document.createElement('canvas');
+        const fgCanvas = document.createElement('canvas');
+        const compCanvas = document.createElement('canvas');
+        const maskCtx = maskCanvas.getContext('2d');
+        const fgCtx = fgCanvas.getContext('2d');
+        const compCtx = compCanvas.getContext('2d');
+        let maskImageData: ImageData | null = null;
 
         let lastVideoTime = -1;
         let lastDetectAt = 0;
@@ -140,12 +214,107 @@ export function WebcamGesturePiP({
             const vh = v.videoHeight || 240;
             if (c.width !== vw) c.width = vw;
             if (c.height !== vh) c.height = vh;
+            if (fgCanvas.width !== vw) fgCanvas.width = vw;
+            if (fgCanvas.height !== vh) fgCanvas.height = vh;
+            if (compCanvas.width !== vw) compCanvas.width = vw;
+            if (compCanvas.height !== vh) compCanvas.height = vh;
+
             const ctx = c.getContext('2d');
-            const res = landmarker.detectForVideo(v, nowPerf);
+            const useVbg = virtualBgRef.current && segmenter !== null && maskCtx !== null && fgCtx !== null && compCtx !== null;
+            let detectSource: HTMLVideoElement | HTMLCanvasElement = v;
+
+            if (useVbg && segmenter && maskCtx && fgCtx && compCtx) {
+              segmenter.segmentForVideo(v, nowPerf, (segRes) => {
+                const masks = segRes.confidenceMasks;
+                if (!masks || masks.length === 0) return;
+                const m = masks.length >= 2 ? (masks[personIdx] ?? masks[1]) : masks[0];
+                const mw = m.width;
+                const mh = m.height;
+                const arr = m.getAsFloat32Array();
+                if (maskCanvas.width !== mw || maskCanvas.height !== mh) {
+                  maskCanvas.width = mw;
+                  maskCanvas.height = mh;
+                  maskImageData = maskCtx.createImageData(mw, mh);
+                } else if (!maskImageData) {
+                  maskImageData = maskCtx.createImageData(mw, mh);
+                }
+                const data = maskImageData.data;
+                const singleInv = masks.length === 1 && invertSingle;
+                for (let i = 0; i < mw * mh; i++) {
+                  const conf = singleInv ? 1 - arr[i] : arr[i];
+                  const a = conf <= 0.22 ? 0 : conf >= 0.55 ? 255 : Math.round(((conf - 0.22) / 0.33) * 255);
+                  const off = i * 4;
+                  data[off] = 255;
+                  data[off + 1] = 255;
+                  data[off + 2] = 255;
+                  data[off + 3] = a;
+                }
+                maskCtx.putImageData(maskImageData, 0, 0);
+
+                if (prevHandPtsRef.current.length > 0) {
+                  const r = Math.max(10, Math.round(mw * 0.055));
+                  maskCtx.fillStyle = '#ffffff';
+                  for (const pt of prevHandPtsRef.current) {
+                    maskCtx.beginPath();
+                    maskCtx.arc(pt.x * mw, pt.y * mh, r, 0, Math.PI * 2);
+                    maskCtx.fill();
+                  }
+                }
+              });
+
+              fgCtx.clearRect(0, 0, vw, vh);
+              fgCtx.globalCompositeOperation = 'source-over';
+              fgCtx.filter = 'none';
+              fgCtx.drawImage(v, 0, 0, vw, vh);
+              fgCtx.globalCompositeOperation = 'destination-in';
+              fgCtx.filter = 'blur(1.5px)';
+              fgCtx.drawImage(maskCanvas, 0, 0, vw, vh);
+              fgCtx.filter = 'none';
+              fgCtx.globalCompositeOperation = 'source-over';
+
+              drawFuturisticSpaceBackdrop(compCtx, vw, vh, nowPerf * 0.001);
+              compCtx.save();
+              compCtx.shadowColor = 'rgba(34, 211, 238, 0.35)';
+              compCtx.shadowBlur = 8;
+              compCtx.drawImage(fgCanvas, 0, 0, vw, vh);
+              compCtx.restore();
+              detectSource = compCanvas;
+            }
+
+            const res = landmarker.detectForVideo(detectSource, nowPerf);
+            prevHandPtsRef.current = res.landmarks?.[0] ? res.landmarks[0].map((p) => ({ x: p.x, y: p.y })) : [];
+            if (ctx && useVbg) {
+              ctx.clearRect(0, 0, c.width, c.height);
+              ctx.drawImage(compCanvas, 0, 0, c.width, c.height);
+            }
+            const action = controls(res.landmarks, nowPerf, vw / vh);
+            const cb = callbacksRef.current;
+            if (!cb.projectionVisible && action.type !== 'wave') {
+              updateLabel('張掌橫揮切換工作區');
+            } else if (action.type === 'zoom') {
+              updateLabel('雙手縮放');
+              if (action.factor !== 1) cb.onGestureZoom(action.factor);
+            } else if (action.type === 'rotate') {
+              updateLabel('捏合旋轉');
+              if (action.dx || action.dy) cb.onGestureRotate(action.dx, action.dy);
+            } else if (action.type !== 'idle') {
+              labelUntil = nowPerf + 800;
+              if (action.type === 'wave') {
+                updateLabel('揮手切換工作區');
+                cb.onGestureWaveWorkspace();
+              } else if (action.type === 'explode') {
+                updateLabel('張掌分解');
+                cb.onGestureExplode();
+              } else {
+                updateLabel('握拳合體');
+                cb.onGestureAssemble();
+              }
+            } else if (nowPerf >= labelUntil) {
+              updateLabel(res.landmarks.length === 2 ? '雙手捏合以縮放' : res.landmarks.length ? '追蹤中' : '未偵測到手部');
+            }
             if (ctx) {
               ctx.clearRect(0, 0, c.width, c.height);
-              const lm = res.landmarks?.[0];
-              if (lm) {
+              for (const lm of res.landmarks) {
                 // 繪製骨架
                 ctx.strokeStyle = '#00f0ff';
                 ctx.lineWidth = 2;
@@ -162,56 +331,12 @@ export function WebcamGesturePiP({
                   ctx.fill();
                 }
 
-                // 手勢判斷
-                const dist = (i: number, j: number) => Math.hypot(lm[i].x - lm[j].x, lm[i].y - lm[j].y);
-                const pinchDist = dist(4, 8);
-                const extended = [
-                  lm[8].y < lm[6].y,
-                  lm[12].y < lm[10].y,
-                  lm[16].y < lm[14].y,
-                  lm[20].y < lm[18].y,
-                ].filter(Boolean).length;
-
-                const now = Date.now();
-                palmHistoryRef.current.push(lm[0].x);
-                if (palmHistoryRef.current.length > 10) palmHistoryRef.current.shift();
-                const waveSpan =
-                  palmHistoryRef.current.length >= 8
-                    ? Math.max(...palmHistoryRef.current) - Math.min(...palmHistoryRef.current)
-                    : 0;
-
-                if (pinchDist < 0.06) {
-                  updateLabel('捏合旋轉');
-                  if (lastPinchRef.current) {
-                    const dx = (lm[8].x - lastPinchRef.current.x) * -4.5;
-                    const dy = (lm[8].y - lastPinchRef.current.y) * 3.5;
-                    callbacksRef.current.onGestureRotate(dx, dy);
-                  }
-                  lastPinchRef.current = { x: lm[8].x, y: lm[8].y };
-                } else {
-                  lastPinchRef.current = null;
-                  if (now - lastCooldownRef.current > 1400) {
-                    if (waveSpan > 0.22 && extended >= 3) {
-                      lastCooldownRef.current = now;
-                      palmHistoryRef.current = [];
-                      updateLabel('揮手切換工作區');
-                      callbacksRef.current.onGestureWaveWorkspace();
-                    } else if (extended === 4) {
-                      lastCooldownRef.current = now;
-                      updateLabel('張開爆炸分解');
-                      callbacksRef.current.onGestureExplode();
-                    } else if (extended === 0) {
-                      lastCooldownRef.current = now;
-                      updateLabel('握拳合體');
-                      callbacksRef.current.onGestureAssemble();
-                    } else {
-                      updateLabel('偵測中');
-                    }
-                  }
+                if (action.type === 'rotate' || action.type === 'zoom') {
+                  ctx.beginPath();
+                  ctx.arc(lm[8].x * vw, lm[8].y * vh, 10, 0, 2 * Math.PI);
+                  ctx.strokeStyle = '#34d399';
+                  ctx.stroke();
                 }
-              } else {
-                lastPinchRef.current = null;
-                updateLabel('未偵測到手部');
               }
             }
           }
@@ -236,18 +361,43 @@ export function WebcamGesturePiP({
       cancelled = true;
       cancelAnimationFrame(raf);
       landmarker?.close();
+      segmenter?.close();
+      prevHandPtsRef.current = [];
       stream?.getTracks().forEach((t) => t.stop());
     };
   }, [cameraOn, retrySeq]);
 
   return (
-    <div className="jarvis-chamfer jarvis-corner-ticks flex flex-col gap-2 p-2.5">
+    <div className={`jarvis-chamfer jarvis-corner-ticks z-10 flex shrink-0 flex-col gap-2 p-2.5 ${
+      projectionVisible ? 'w-[175%]' : 'w-full'
+    }`}>
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs">
           <span className={`h-2.5 w-2.5 rounded-full ${cameraOn ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-rose-500'}`} />
           <span className="font-semibold text-slate-200">手勢鏡頭</span>
         </div>
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              const next = !virtualBg;
+              setVirtualBg(next);
+              virtualBgRef.current = next;
+              localStorage.setItem('jarvis_cam_virtual_bg', String(next));
+              if (cameraOn && errorKind === 'none') {
+                setStatusText(next && segmenterReady ? '虛擬空間手勢追蹤中（本機）' : '手勢追蹤運行中（本機）');
+              }
+            }}
+            className={`flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium ${
+              virtualBg
+                ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/45'
+                : 'bg-slate-800 text-slate-400 border border-slate-700'
+            }`}
+            title="切換未來空間虛擬背景（移除室內雜物並提升手勢辨識）"
+          >
+            <Sparkles className="h-3 w-3" />
+            <span>虛景</span>
+          </button>
           <button
             type="button"
             onClick={onToggleCamera}
@@ -266,14 +416,14 @@ export function WebcamGesturePiP({
             }`}
           >
             {micOn ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
-            <span>{micOn ? '麥開' : '麥關'}</span>
+            <span aria-label={micOn ? '麥克風開' : '麥克風關'}>{micOn ? '開' : '關'}</span>
           </button>
         </div>
       </div>
 
-      <div className="relative h-32 w-full overflow-hidden rounded border border-slate-800 bg-black/80">
-        <video ref={videoRef} playsInline muted className={`h-full w-full object-cover -scale-x-100 ${cameraOn && errorKind === 'none' ? 'opacity-100' : 'opacity-0'}`} />
-        <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 h-full w-full -scale-x-100" />
+      <div className="relative h-56 w-full overflow-hidden rounded border border-slate-800 bg-black/80">
+        <video ref={videoRef} playsInline muted className={`h-full w-full object-cover -scale-x-100 ${cameraOn && errorKind === 'none' && !(virtualBg && segmenterReady) ? 'opacity-100' : 'opacity-0'}`} />
+        <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 h-full w-full object-cover -scale-x-100" />
         {/* 掃描框四角標記 */}
         <span className="pointer-events-none absolute left-1.5 top-1.5 h-2.5 w-2.5 border-l-2 border-t-2 border-cyan-400/70" />
         <span className="pointer-events-none absolute right-1.5 top-1.5 h-2.5 w-2.5 border-r-2 border-t-2 border-cyan-400/70" />

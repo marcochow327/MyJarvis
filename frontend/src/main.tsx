@@ -1,15 +1,16 @@
 // Must stay the first import: fills in crypto.randomUUID before any module uses it.
 import './lib/polyfills';
-import { StrictMode } from 'react';
+import { lazy, StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import App from './App';
-import { UltronPage } from './pages/UltronPage';
 import { initApiBase } from './lib/api';
 import { onPhone } from './lib/phone';
 import { initAnalytics } from './lib/analytics';
 import './index.css';
+
+const UltronPage = lazy(() => import('./pages/UltronPage').then((m) => ({ default: m.UltronPage })));
 
 function applyTheme() {
   try {
@@ -41,7 +42,11 @@ initApiBase().finally(() => {
       <ErrorBoundary>
         <BrowserRouter>
           {/* The Android app is the Ultron HUD only: no desktop setup, dashboard or updater. */}
-          {onPhone() ? <UltronPage /> : <App />}
+          {onPhone() ? (
+            <Suspense fallback={<div className="h-dvh w-full" aria-label="Loading" />}>
+              <UltronPage />
+            </Suspense>
+          ) : <App />}
         </BrowserRouter>
       </ErrorBoundary>
     </StrictMode>,

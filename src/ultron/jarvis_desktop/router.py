@@ -21,10 +21,12 @@ from ultron.jarvis_desktop.command_router import CommandRouter
 from ultron.jarvis_desktop.config import load_config, load_state, save_state
 from ultron.jarvis_desktop.file_access import list_folder_rules, save_folder_rules
 from ultron.jarvis_desktop.hotkeys import GlobalHotkeys
+from ultron.jarvis_desktop.hide_me import hide_me_status, open_hide_me, set_hide_me_preferences
 from ultron.jarvis_desktop.memory_store import MemoryStore
 from ultron.jarvis_desktop.model_manager import ModelManager
 from ultron.jarvis_desktop.outcomes import OutcomeManager
 from ultron.jarvis_desktop.privacy import get_privacy_mode, read_cloud_log, set_privacy_mode
+from ultron.jarvis_desktop.proton_vpn import open_proton_vpn, proton_vpn_status
 from ultron.jarvis_desktop.routines import (
     RoutineScheduler,
     delete_routine,
@@ -38,6 +40,7 @@ from ultron.jarvis_desktop.stt_sensevoice import SenseVoiceSTT
 from ultron.jarvis_desktop.telemetry_hub import TelemetryHub
 from ultron.jarvis_desktop.tts_cosyvoice import CosyVoiceTTSAdapter
 from ultron.jarvis_desktop.visual_extractor import extract_visual_and_clean_reply
+from ultron.jarvis_desktop.wake_word import DEFAULT_WAKE_WORD, match_wake_word
 from ultron.jarvis_desktop.web_bridge import WebBridgeManager
 from ultron.jarvis_desktop.web_search_service import (
     fetch_live_weather,
@@ -65,6 +68,12 @@ _MAIN_LOOP: asyncio.AbstractEventLoop | None = None
 _HOTKEYS: GlobalHotkeys | None = None
 _ROUTINE_TASK: asyncio.Task[Any] | None = None
 _EMERGENCY_TS: float = 0.0
+_METRICS_LOCK = asyncio.Lock()
+
+
+async def _collect_metrics() -> dict[str, Any]:
+    async with _METRICS_LOCK:
+        return await asyncio.to_thread(_TELEMETRY.collect_metrics)
 
 
 def _broadcast(event: str, data: Any) -> None:
@@ -175,12 +184,22 @@ class PreferencesReq(BaseModel):
     continuous_mode: bool | None = None
     barge_in: bool | None = None
     vad_sensitivity: float | None = None
+    wake_word_enabled: bool | None = None
+    vpn_enabled: bool | None = None
+    vpn_region: str | None = None
 
 
 @router.post("/preferences")
 def update_preferences(req: PreferencesReq) -> dict[str, Any]:
     patch = {k: v for k, v in req.model_dump().items() if v is not None}
     saved = save_state(patch, _CFG)
+    if req.vpn_enabled is not None or req.vpn_region is not None:
+        vpn_status = set_hide_me_preferences(
+            req.vpn_enabled if req.vpn_enabled is not None else bool(saved.get("vpn_enabled", False)),
+            req.vpn_region,
+            _CFG,
+        )
+        patch["vpn_status"] = vpn_status
     if req.tts_edge_voice is not None or req.tts_gemini_voice is not None or req.tts_sapi_voice is not None:
         _TTS.set_voices(
             edge_voice=req.tts_edge_voice,
@@ -409,7 +428,48 @@ def get_state() -> dict[str, Any]:
             "strong_model_id": str(st.get("auto_route_strong_model_id", "")),
         },
         "memory_count": _MEMORY.count(),
+        "wake_word": {
+            "enabled": bool(st.get("wake_word_enabled", _CFG.get("stt", {}).get("wake_word_enabled", True))),
+            "word": str(_CFG.get("stt", {}).get("wake_word", DEFAULT_WAKE_WORD)),
+        },
+        "vpn": hide_me_status(_CFG),
     }
+
+
+@router.get("/vpn/status")
+def get_vpn_status() -> dict[str, Any]:
+    return hide_me_status(_CFG)
+
+
+@router.get("/vpn/proton/status")
+def get_proton_vpn_status() -> dict[str, bool]:
+    return proton_vpn_status()
+
+
+@router.post("/vpn/proton/open")
+def launch_proton_vpn() -> dict[str, str]:
+    try:
+        open_proton_vpn()
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"無法開啟 Proton VPN：{exc}") from exc
+    return {"detail": "已啟動 Proton VPN；請在用戶端確認連線及伺服器位置。"}
+
+
+@router.post("/vpn/open")
+def open_vpn() -> dict[str, Any]:
+    set_hide_me_preferences(True, "United States", _CFG)
+    return open_hide_me(_CFG)
+
+
+@router.post("/vpn/preferences")
+def update_vpn_preferences(req: PreferencesReq) -> dict[str, Any]:
+    return set_hide_me_preferences(
+        req.vpn_enabled if req.vpn_enabled is not None else bool(load_state(_CFG).get("vpn_enabled", False)),
+        req.vpn_region,
+        _CFG,
+    )
 
 
 @router.get("/models")
@@ -471,6 +531,29 @@ async def transcribe_audio(file: UploadFile = File(...)) -> dict[str, Any]:
         return {"ok": True, **res}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"SenseVoice 聽寫失敗：{exc}") from exc
+
+
+@router.post("/wake/check")
+async def check_wake_word(file: UploadFile = File(...)) -> dict[str, Any]:
+    wav_bytes = await file.read()
+    wake_word = str(_CFG.get("stt", {}).get("wake_word", DEFAULT_WAKE_WORD))
+    if not wav_bytes or len(wav_bytes) < 200:
+        return {"ok": True, "matched": False, "command": "", "text": "", "matched_token": "", "wake_word": wake_word}
+    try:
+        res = await asyncio.to_thread(_STT.transcribe_wav_bytes, wav_bytes)
+        text = (res.get("text") or "").strip()
+        m = match_wake_word(text, wake_word)
+        if m["matched"]:
+            _COMMANDS._record({  # noqa: SLF001
+                "kind": "whitelist",
+                "title": f"本機喚醒詞 ({wake_word})",
+                "status": "done",
+                "detail": m["command"] or f"命中「{m['matched_token']}」",
+            })
+            _broadcast("actions", _COMMANDS.list_log())
+        return {"ok": True, "text": text, "wake_word": wake_word, **m}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"喚醒詞辨識失敗：{exc}") from exc
 
 
 @router.post("/tts/speak")
@@ -679,18 +762,22 @@ async def sse_events(request: Request) -> StreamingResponse:
         last_tts = _TTS.status()
         last_wb = _WEB_BRIDGE.status()
         try:
-            yield f"event: metrics\ndata: {json.dumps(_TELEMETRY.collect_metrics(), ensure_ascii=False)}\n\n"
+            metrics = await _collect_metrics()
+            yield f"event: metrics\ndata: {json.dumps(metrics, ensure_ascii=False)}\n\n"
             yield f"event: agents\ndata: {json.dumps(_TELEMETRY.read_agents(), ensure_ascii=False)}\n\n"
             yield f"event: tts\ndata: {json.dumps(last_tts, ensure_ascii=False)}\n\n"
             yield f"event: web_bridge\ndata: {json.dumps(last_wb, ensure_ascii=False)}\n\n"
+            next_metrics = time.monotonic() + 0.2
+            next_status = time.monotonic() + 2.0
             while True:
                 if await request.is_disconnected():
                     break
-                try:
-                    ev, payload = await asyncio.wait_for(q.get(), timeout=2.0)
-                    yield f"event: {ev}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
-                except asyncio.TimeoutError:
-                    yield f"event: metrics\ndata: {json.dumps(_TELEMETRY.collect_metrics(), ensure_ascii=False)}\n\n"
+                now = time.monotonic()
+                if now >= next_metrics:
+                    metrics = await _collect_metrics()
+                    yield f"event: metrics\ndata: {json.dumps(metrics, ensure_ascii=False)}\n\n"
+                    next_metrics = max(next_metrics + 0.2, time.monotonic())
+                if now >= next_status:
                     cur_tts = _TTS.status()
                     if cur_tts != last_tts:
                         last_tts = cur_tts
@@ -699,6 +786,13 @@ async def sse_events(request: Request) -> StreamingResponse:
                     if cur_wb != last_wb:
                         last_wb = cur_wb
                         yield f"event: web_bridge\ndata: {json.dumps(cur_wb, ensure_ascii=False)}\n\n"
+                    next_status = time.monotonic() + 2.0
+                try:
+                    timeout = max(0.0, min(next_metrics, next_status) - time.monotonic())
+                    ev, payload = await asyncio.wait_for(q.get(), timeout=timeout)
+                    yield f"event: {ev}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+                except asyncio.TimeoutError:
+                    continue
         finally:
             if q in _SSE_QUEUES:
                 _SSE_QUEUES.remove(q)

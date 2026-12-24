@@ -18,6 +18,10 @@ interface VoiceSubtitleBarProps {
   onStartTalk: () => void;
   onStopTalk: () => void;
   stream: MediaStream | null;
+  wakeWordEnabled?: boolean;
+  wakeWordListening?: boolean;
+  wakeWord?: string;
+  onToggleWakeWord?: () => void;
 }
 
 export function VoiceSubtitleBar({
@@ -35,6 +39,10 @@ export function VoiceSubtitleBar({
   onStartTalk,
   onStopTalk,
   stream,
+  wakeWordEnabled = false,
+  wakeWordListening = false,
+  wakeWord = 'Jarvis',
+  onToggleWakeWord,
 }: VoiceSubtitleBarProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [revealed, setRevealed] = useState(subtitle);
@@ -185,9 +193,36 @@ export function VoiceSubtitleBar({
           廣東話即時字幕（SenseVoiceSmall）· 咪高峰：{selectedMicLabel || '系統預設'}
         </div>
         <div className="truncate text-lg font-semibold text-cyan-50">
-          {revealed || '請撳左邊圓形掣講廣東話，或者喺右邊輸入文字指令…'}
+          {revealed ||
+            (wakeWordEnabled
+              ? `一直聆聽中。講「${wakeWord || 'Jarvis'}」或「開MIC」即可喚醒…`
+              : '請撳左邊圓形掣講廣東話，或者喺右邊輸入文字指令…')}
         </div>
       </div>
+
+      {onToggleWakeWord && (
+        <button
+          type="button"
+          onClick={onToggleWakeWord}
+          className={`flex shrink-0 items-center gap-1.5 rounded border px-2.5 py-1.5 text-xs transition ${
+            wakeWordEnabled
+              ? 'border-cyan-500/45 bg-cyan-950/40 text-cyan-200 hover:bg-cyan-900/40'
+              : 'border-slate-700 bg-slate-900/90 text-slate-400 hover:border-slate-600'
+          }`}
+          title={`點擊開關本機喚醒詞「${wakeWord || 'Jarvis'}」（0 VRAM）`}
+        >
+          <span
+            className={`h-2 w-2 rounded-full ${
+              wakeWordListening
+                ? 'animate-pulse bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]'
+                : wakeWordEnabled
+                  ? 'bg-cyan-400'
+                  : 'bg-slate-600'
+            }`}
+          />
+          <span>喚醒詞：{wakeWord || 'Jarvis'}</span>
+        </button>
+      )}
 
       <button
         type="button"

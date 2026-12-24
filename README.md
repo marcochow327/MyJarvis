@@ -27,7 +27,9 @@
   4. **CosyVoice2 本機 AI 粵語（RTX 3060 GPU・全離線）**。
 
 ### 4. 手勢操控與全息數據投影
-- **MediaPipe Hands 連續串流**：支援捏合拖動旋轉、張開手掌爆炸分解、握拳合體、揮手切換工作區，並設冷卻時間防止誤觸；關閉鏡頭即停止偵測。
+- **分層檢視**：拖動「分解程度」滑桿（0–100%），可停在光環逐層展開的任意位置，再旋轉或放大檢視。拖回 0% 或按「合體復原」即可逆向收合。
+- **3D 投影台**：拇指和食指捏合，單手拖動旋轉，雙手同時捏合再拉開放大、收近縮小（50%–300%）。張掌或握拳保持約 0.45 秒可分解或合體，快速張掌橫揮切換工作區。亦可用滑鼠拖動、滾輪或「−／＋」縮放；「重置」會合體、回到初始角度及 100% 比例，並恢復自轉。
+- **MediaPipe Hands 連續串流＋未來空間虛擬背景**：支援捏合拖動旋轉、張開手掌爆炸分解、握拳合體、揮手切換工作區，並透過本機 `ImageSegmenter`（`selfie_segmenter_landscape.tflite`）移除室內背景雜物，只保留人物與手部於全息空間中以提升辨識準確度（可按鏡頭列「虛景」開關）。
 - **全息數據投影**：回覆中的結構化數據（如各區氣溫、對比數據）會自動於中央全息區以科技化資訊圖表呈現，對話框則保持簡短文字與語音播報。
 
 ### 5. 系統遙測與安全權限
@@ -38,12 +40,12 @@
 
 ## 啟動與自我診斷（Quick Start & Diagnostics）
 
-- **啟動桌面程式**：雙擊專案根目錄的 `Start_Jarvis_Desktop.bat`（或使用桌面捷徑 `Jarvis Desktop.lnk`）。
+- **啟動桌面程式**：雙擊專案根目錄的 `JarvisDesktop.exe`（無黑窗，支援右鍵「釘選到工作列」／Pin to taskbar）或使用桌面捷徑 `Jarvis Desktop.lnk`；終端機偵錯可使用 `Start_Jarvis_Desktop.bat`。
 - **逐項自我診斷（`--check`）**：
   ```powershell
   .\.venv\Scripts\python.exe -m ultron.jarvis_desktop --check
   ```
-- **前端建置（輸出至 `src/ultron/server/static/`）**：
+- **前端建置（輸出至 `src/ultron/server/static/` 並自動更新 `JarvisDesktop.exe`）**：
   ```powershell
   cd frontend
   npm run build
@@ -64,7 +66,7 @@
 - [x] **三段式私隱護欄＋機密自動脫敏**：支援「純本機（Strict）／雲端脫敏（Redact Secrets）／標準（Standard）」一鍵切換，送出雲端前自動遮罩 API Key、密碼與 Token，並保留本機雲端呼叫紀錄。
 - [x] **全域喚出熱鍵與一鍵緊急急停**：任何視窗下按全域熱鍵即時喚出／按住講嘢（`Ctrl+Alt+J`），並設緊急停止熱鍵（`Ctrl+Alt+Shift+J`）與頂欄紅色「急停」掣一鍵煞停所有操作。
 - [x] **多步驟預覽 → 單次批核 → 一鍵還原（Outcomes: Plan → Approve → Undo）**：批次檔案整理先列完整步驟清單供一次批核，每步寫入操作日誌，支援一鍵反向還原。
-- [x] **語音打斷（Barge-in）與連續對話模式**（*本機「Hey Jarvis」喚醒詞留待之後再加*）：朗讀時開口說話即刻暫停播報並轉入聆聽，支援連續免提對話模式。
+- [x] **本機喚醒詞「Jarvis」、語音打斷（Barge-in）與連續對話模式**：基於本機 SenseVoiceSmall（0 VRAM）離線偵測「Jarvis」，支援語音打斷播報及連續免提對話模式。
 
 ### 第二級：效率升級（善用底層 `src/ultron` 現成模組）
 - [x] **跨對話長期記憶與可視化管理**：本機 SQLite 儲存記憶，支援「記住／忘記／你記得我啲咩」指令及設定頁檢視與刪除。
@@ -82,12 +84,15 @@
 
 ## 新功能使用方法
 
+- **本機喚醒詞「Jarvis」**：基於 SenseVoiceSmall（0 VRAM、完全離線）偵測，可直接講「Jarvis」等響聲後講廣東話指令，或一口氣講「Jarvis，今日天氣點樣」直接執行；可於底部狀態列或 `設定 › 音訊與語音` 開關。
 - **全域熱鍵**：`Ctrl+Alt+J` 切換語音收音；`Ctrl+Alt+Shift+J`（或頂欄紅色「急停」掣）立即停止語音、取消待確認操作及煞停 Pilot。
 - **私隱三模式**：點擊頂欄「脫敏／純本機／標準」徽章或到 `設定 › 私隱與安全` 切換；`純本機` 會封鎖雲端模型與 Edge／Gemini TTS；`雲端脫敏` 會自動遮罩金鑰／密碼／Token。
 - **多步驟整理與還原**：講「整理下載資料夾」（或指定資料夾路徑），先預覽所有搬動步驟並一次批核，完成後可在對話氣泡按「還原」一鍵復原。
 - **長期記憶**：講「記住我鍾意簡短回答」、「忘記…」或「你記得我啲咩」，亦可於 `設定 › 長期記憶` 管理。
 - **免 LLM 快捷指令 & UI Automation**：講「大聲啲」、「細聲啲」、「靜音」、「下一首」、「暫停音樂」即時執行；講「列出 記事本 嘅按鈕」後再講「撳第 3 個」（需確認）。
 - **排程簡報與自動路由**：於 `設定 › 例行任務` 啟用每日簡報或新增資料夾監控；於 `設定 › 網上模型與省算力` 設定快速／強模型自動路由。
+- **Proton VPN**：於 `設定 › 網上模型與省算力` 開啟已安裝的 Windows 用戶端，然後自行登入及連線；免費方案不能直接選擇國家。開啟程式不代表已連接 VPN，亦不保證 Gemini API 可用。
+- **資源監控**：左側 CPU、RAM、GPU 與 VRAM 使用率以百分比長條顯示，目標每 0.2 秒更新；若 NVIDIA NVML 不可用，GPU 改用最多每兩秒查詢一次的 `nvidia-smi` 後備方式。
 - **本機資料檔案**：雲端呼叫紀錄 `~/.openjarvis/cloud_calls.jsonl`、記憶資料庫 `~/.openjarvis/jarvis_memory.db`、操作日誌 `~/.openjarvis/journal/`。
 
 ---
@@ -96,7 +101,10 @@
 
 | 路徑 | 用途 |
 |---|---|
-| `Start_Jarvis_Desktop.bat` | Windows 桌面 App 啟動腳本 |
+| `JarvisDesktop.exe` | Windows 原生桌面啟動檔（無黑窗，可釘選至工作列） |
+| `scripts/launcher/JarvisDesktop.cs` | `JarvisDesktop.exe` 啟動器 C# 原始碼 |
+| `scripts/build_exe.ps1` | 建置後自動檢查靜態資源並重新編譯 `JarvisDesktop.exe` |
+| `Start_Jarvis_Desktop.bat` | 終端機備用啟動腳本（適合執行 `--check`） |
 | `configs/jarvis_desktop.toml` | Jarvis 桌面設定範本（路徑、模型、語音、手勢、白名單） |
 | `src/ultron/jarvis_desktop/` | Jarvis 桌面後端模組（模型管理、廣東話 STT/TTS、遙測、權限、路由） |
 | `src/ultron/` | OpenUltron 核心引擎、Agent、記憶、排程、Pilot 與 FastAPI 伺服器 |
