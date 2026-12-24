@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { GitBranch } from 'lucide-react';
+import { jarvisFetch } from './apiClient';
 import type { LocalModelItem } from './types';
 
 export function AutoRoutePanel({
@@ -29,7 +30,7 @@ export function AutoRoutePanel({
     setEnabled(nextEnabled);
     setFastId(nextFast);
     setStrongId(nextStrong);
-    await fetch('/api/jarvis/auto-route', {
+    await jarvisFetch('/api/jarvis/auto-route', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

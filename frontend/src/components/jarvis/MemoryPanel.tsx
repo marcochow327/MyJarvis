@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Brain, Plus, Trash2 } from 'lucide-react';
+import { jarvisFetch } from './apiClient';
 import type { MemoryItem } from './types';
 
 export function MemoryPanel() {
@@ -8,7 +9,7 @@ export function MemoryPanel() {
 
   const load = async () => {
     try {
-      const r = await fetch('/api/jarvis/memory');
+      const r = await jarvisFetch('/api/jarvis/memory');
       if (r.ok) {
         const d = await r.json();
         setItems(d.items || []);
@@ -25,7 +26,7 @@ export function MemoryPanel() {
   const addItem = async () => {
     const t = newText.trim();
     if (!t) return;
-    const r = await fetch('/api/jarvis/memory', {
+    const r = await jarvisFetch('/api/jarvis/memory', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: t, category: 'fact' }),
@@ -38,7 +39,13 @@ export function MemoryPanel() {
 
   const removeItem = async (id: number) => {
     if (!window.confirm('確定刪除呢條記憶？')) return;
-    const r = await fetch(`/api/jarvis/memory/${id}`, { method: 'DELETE' });
+    const r = await jarvisFetch(`/api/jarvis/memory/${id}`, { method: 'DELETE' });
+    if (r.ok) await load();
+  };
+
+  const clearAll = async () => {
+    if (!window.confirm('確定一鍵清除所有長期記憶？此操作無法還原。')) return;
+    const r = await jarvisFetch('/api/jarvis/memory', { method: 'DELETE' });
     if (r.ok) await load();
   };
 
@@ -70,6 +77,14 @@ export function MemoryPanel() {
           >
             <Plus className="h-3.5 w-3.5" />
             加入
+          </button>
+          <button
+            type="button"
+            onClick={() => void clearAll()}
+            className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 px-3 py-2 text-xs font-semibold text-rose-300 hover:bg-rose-950/40"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            全部清除
           </button>
         </div>
       </div>

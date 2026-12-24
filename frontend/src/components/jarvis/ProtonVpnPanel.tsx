@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { jarvisFetch } from './apiClient';
 
 export function ProtonVpnPanel() {
   const [installed, setInstalled] = useState<boolean | null>(null);
@@ -9,7 +10,7 @@ export function ProtonVpnPanel() {
     const controller = new AbortController();
     const check = async () => {
       try {
-        const response = await fetch('/api/jarvis/vpn/proton/status', {
+        const response = await jarvisFetch('/api/jarvis/vpn/proton/status', {
           signal: controller.signal,
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -29,7 +30,7 @@ export function ProtonVpnPanel() {
     setOpening(true);
     setMessage('');
     try {
-      const response = await fetch('/api/jarvis/vpn/proton/open', { method: 'POST' });
+      const response = await jarvisFetch('/api/jarvis/vpn/proton/open', { method: 'POST' });
       const result: { detail?: string } = await response.json();
       if (!response.ok) throw new Error(result.detail || `HTTP ${response.status}`);
       setMessage(result.detail || '已啟動 Proton VPN。');

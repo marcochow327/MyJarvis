@@ -2,27 +2,29 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
-  Box,
-  Clock,
+  Check,
+  Code2,
+  Copy,
   Cpu,
-  Globe,
   History,
-  Maximize2,
-  Minimize2,
-  OctagonX,
   Radar,
   Send,
-  Settings,
-  ShieldCheck,
-  Sparkles,
+  Square,
   Volume2,
-  Zap,
+  type LucideIcon,
 } from 'lucide-react';
 import { AgentTelemetryView } from '../components/jarvis/AgentTelemetryView';
+import { ActivityCenter } from '../components/jarvis/ActivityCenter';
 import { AudioReactiveController } from '../components/jarvis/audioReactive';
+import { jarvisFetch } from '../components/jarvis/apiClient';
 import { DeckBackdropCanvas } from '../components/jarvis/DeckBackdropCanvas';
+import { EcosystemWorkspace } from '../components/jarvis/EcosystemWorkspace';
 import { HoloVisualHUD } from '../components/jarvis/HoloVisualHUD';
 import { SidebarTelemetryHUD } from '../components/jarvis/SidebarTelemetryHUD';
+import { TopBar } from '../components/jarvis/TopBar';
+import { useJarvisSSE } from '../components/jarvis/useJarvisSSE';
+import { useVoicePipeline } from '../components/jarvis/useVoicePipeline';
+import { useWakeWord } from '../components/jarvis/useWakeWord';
 import {
   DownloadConfirmModal,
   type DownloadPreview,
@@ -53,16 +55,16 @@ import type {
 } from '../components/jarvis/types';
 import { Viewport3D } from '../components/jarvis/Viewport3D';
 import { VoiceSubtitleBar } from '../components/jarvis/VoiceSubtitleBar';
-import { playWakeChime, thresholdFromSensitivity, VoiceActivityMonitor, WakeWordListener, WavRecorder } from '../components/jarvis/wavRecorder';
 import { WebcamGesturePiP } from '../components/jarvis/WebcamGesturePiP';
 import { clampZoom } from '../components/jarvis/handControls';
+import { shouldAutoEnablePerformanceMode } from '../components/jarvis/resourcePolicy';
 
-const WORKSPACES: { id: WorkspaceId; label: string; icon: typeof Box }[] = [
+const WORKSPACES: { id: WorkspaceId; label: string; icon: LucideIcon }[] = [
   { id: 'holo', label: '全息指揮艙', icon: Radar },
-  { id: '3d', label: '3D 核心檢視', icon: Box },
   { id: 'agents', label: 'Agent 與系統監控', icon: Activity },
   { id: 'models', label: '本機模型管理', icon: Cpu },
   { id: 'logs', label: '指令與 Pilot 紀錄', icon: History },
+  { id: 'ecosystem', label: '整合與程式碼', icon: Code2 },
 ];
 
 const STATE_LABEL: Record<JarvisVisualState, { text: string; dot: string; pill: string }> = {
@@ -98,8 +100,26 @@ export function JarvisWorkspacePage() {
   const [doneText, setDoneText] = useState('尚未執行任務');
   const [subtitle, setSubtitle] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [copyFeedback, setCopyFeedback] = useState<{
+    messageId: string;
+    status: 'copied' | 'error';
+  } | null>(null);
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
+  const chatAbortControllerRef = useRef<AbortController | null>(null);
+  const copyMessage = useCallback(async (message: ChatMessage) => {
+    try {
+      await navigator.clipboard.writeText(message.text);
+      const feedback = { messageId: message.id, status: 'copied' as const };
+      setCopyFeedback(feedback);
+      window.setTimeout(() => {
+        setCopyFeedback((current) => current === feedback ? null : current);
+      }, 1800);
+    } catch (error) {
+      console.error('Failed to copy Jarvis message', error);
+      setCopyFeedback({ messageId: message.id, status: 'error' });
+    }
+  }, []);
 
   const [explodeTarget, setExplodeTarget] = useState(0);
   const [zoom, setZoom] = useState(1);
@@ -107,15 +127,13 @@ export function JarvisWorkspacePage() {
     setZoom((current) => clampZoom(current * factor));
   }, []);
   const [rotateDelta, setRotateDelta] = useState({ dx: 0, dy: 0, seq: 0 });
+  const [spinImpulse, setSpinImpulse] = useState({ vx: 0, vy: 0, seq: 0 });
   const [cameraOn, setCameraOn] = useState(false);
   const [micOn, setMicOn] = useState(true);
-  const [recording, setRecording] = useState(false);
-  const [micStream, setMicStream] = useState<MediaStream | null>(null);
-  const recorderRef = useRef<WavRecorder | null>(null);
 
   const [downloadPreview, setDownloadPreview] = useState<DownloadPreview | null>(null);
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
-  const [checkReport, setCheckReport] = useState<{ ok: boolean; items: { name: string; ok: boolean; detail: string }[] } | null>(null);
+  const [checkReport, setCheckReport] = useState<{ ok: boolean; items: { name: string; ok: boolean; detail: string; severity?: string }[] } | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<'audio' | 'cloud' | 'search' | 'folders' | 'privacy' | 'memory' | 'routines'>('audio');
@@ -126,30 +144,24 @@ export function JarvisWorkspacePage() {
   const [vadSensitivity, setVadSensitivity] = useState(() => Number(localStorage.getItem('jarvis_vad_sens') || '0.5'));
   const [wakeWordEnabled, setWakeWordEnabled] = useState(() => localStorage.getItem('jarvis_wake_word') !== 'false');
   const [wakeWordText, setWakeWordText] = useState('Jarvis');
-  const continuousModeRef = useRef(continuousMode);
-  const bargeInRef = useRef(bargeIn);
-  const vadSensitivityRef = useRef(vadSensitivity);
-  useEffect(() => { continuousModeRef.current = continuousMode; }, [continuousMode]);
-  useEffect(() => { bargeInRef.current = bargeIn; }, [bargeIn]);
-  useEffect(() => { vadSensitivityRef.current = vadSensitivity; }, [vadSensitivity]);
-  const handleStartTalkRef = useRef<(opts?: { autoStop?: boolean; wakeActivated?: boolean }) => Promise<void>>(async () => {});
-  const handleStopTalkRef = useRef<() => Promise<void>>(async () => {});
+  const [kwsStrictMode, setKwsStrictMode] = useState(false);
+  const [fallbackOffer, setFallbackOffer] = useState<{
+    prompt: string;
+    candidates: { id: string; name: string; source: string }[];
+  } | null>(null);
   const sendPromptRef = useRef<(text: string) => Promise<void>>(async () => {});
   const [selectedMicId, setSelectedMicId] = useState(() => localStorage.getItem('jarvis_mic_id') || '');
   const [selectedMicLabel, setSelectedMicLabel] = useState(() => localStorage.getItem('jarvis_mic_label') || '系統預設');
   const [ttsAutoPlay, setTtsAutoPlay] = useState(() => localStorage.getItem('jarvis_tts_autoplay') !== 'false');
   const [ttsMuted, setTtsMuted] = useState(() => localStorage.getItem('jarvis_tts_muted') === 'true');
-  const ttsMutedRef = useRef(ttsMuted);
-  useEffect(() => { ttsMutedRef.current = ttsMuted; }, [ttsMuted]);
   const [ttsMode, setTtsMode] = useState<'auto' | 'edge_hk' | 'gemini_tts' | 'cosyvoice' | 'sapi_hk'>('sapi_hk');
   const [ttsEdgeVoice, setTtsEdgeVoice] = useState('zh-HK-WanLungNeural');
   const [ttsGeminiVoice, setTtsGeminiVoice] = useState('Charon');
   const [ttsSapiVoice, setTtsSapiVoice] = useState('Danny');
-  const [ttsPhase, setTtsPhase] = useState<'idle' | 'synthesizing' | 'playing'>('idle');
   const [visualHistory, setVisualHistory] = useState<HoloVisual[]>([]);
   const [activeVisual, setActiveVisual] = useState<HoloVisual | null>(null);
-  const activeAudioRef = useRef<HTMLAudioElement | null>(null);
   const audioCtrlRef = useRef<AudioReactiveController | null>(null);
+  const uiReloadingRef = useRef(false);
   if (!audioCtrlRef.current) {
     audioCtrlRef.current = new AudioReactiveController();
   }
@@ -162,7 +174,7 @@ export function JarvisWorkspacePage() {
   });
 
   const refreshState = useCallback(async () => {
-    const r = await fetch('/api/jarvis/state');
+    const r = await jarvisFetch('/api/jarvis/state');
     if (!r.ok) return;
     const data = await r.json();
     setModelsData(data.models);
@@ -185,13 +197,16 @@ export function JarvisWorkspacePage() {
     if (typeof p.tts_sapi_voice === 'string') setTtsSapiVoice(p.tts_sapi_voice);
     if (typeof p.web_search_enabled === 'boolean') setWebSearchEnabled(p.web_search_enabled);
     if (typeof p.performance_mode === 'boolean') setPerformanceMode(p.performance_mode);
-    if (typeof p.workspace === 'string') setWorkspace(p.workspace as WorkspaceId);
+    if (typeof p.workspace === 'string') {
+      setWorkspace(WORKSPACES.find((ws) => ws.id === p.workspace)?.id ?? 'holo');
+    }
     if (typeof data.privacy_mode === 'string') setPrivacyMode(data.privacy_mode as PrivacyMode);
     if (typeof p.continuous_mode === 'boolean') setContinuousMode(p.continuous_mode);
     if (typeof p.barge_in === 'boolean') setBargeIn(p.barge_in);
     if (typeof p.vad_sensitivity === 'number') setVadSensitivity(p.vad_sensitivity);
     if (typeof data.wake_word?.enabled === 'boolean') setWakeWordEnabled(data.wake_word.enabled);
     if (typeof data.wake_word?.word === 'string' && data.wake_word.word) setWakeWordText(data.wake_word.word);
+    if (typeof p.kws_strict_mode === 'boolean') setKwsStrictMode(p.kws_strict_mode);
   }, []);
 
   useEffect(() => {
@@ -201,6 +216,55 @@ export function JarvisWorkspacePage() {
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
   }, []);
+
+
+
+  useEffect(() => {
+    return () => {
+      chatAbortControllerRef.current?.abort();
+      audioCtrlRef.current?.dispose();
+    };
+  }, []);
+
+  const triggerError = useCallback((msg: string) => {
+    setLastRealError(msg);
+    setErrorFlash(true);
+    window.setTimeout(() => setErrorFlash(false), 1000);
+  }, []);
+
+  useEffect(() => {
+    void refreshState();
+  }, [refreshState]);
+
+  const {
+    recording,
+    micStream,
+    ttsPhase,
+    enqueueSentence,
+    playCantoneseTTS,
+    stopAllTts,
+    handleStartTalk,
+    handleStopTalk,
+    discardRecording,
+  } = useVoicePipeline({
+    micOn,
+    selectedMicId,
+    ttsAutoPlay,
+    ttsMuted,
+    continuousMode,
+    bargeIn,
+    vadSensitivity,
+    hasPendingModal: Boolean(pendingAction || planPreview),
+    audioController: audioCtrlRef.current,
+    onSetTtsStatus: setTtsStatus,
+    onSetHeardText: setHeardText,
+    onSetPlannedText: setPlannedText,
+    onSetDoneText: setDoneText,
+    onSetSubtitle: setSubtitle,
+    onTranscribed: async (text) => {
+      await sendPromptRef.current(text);
+    },
+  });
 
   useEffect(() => {
     const ctrl = audioCtrlRef.current;
@@ -216,186 +280,113 @@ export function JarvisWorkspacePage() {
     audioCtrlRef.current?.setTextSimActive(answeringPulse && ttsPhase !== 'playing');
   }, [answeringPulse, ttsPhase]);
 
-  useEffect(() => {
-    return () => {
-      audioCtrlRef.current?.dispose();
-    };
-  }, []);
-
-  const triggerError = useCallback((msg: string) => {
-    setLastRealError(msg);
-    setErrorFlash(true);
-    window.setTimeout(() => setErrorFlash(false), 1000);
-  }, []);
-
-  useEffect(() => {
-    void refreshState();
-    const es = new EventSource('/api/jarvis/events');
-    es.addEventListener('metrics', (e) => {
-      try {
-        setMetrics(JSON.parse((e as MessageEvent).data));
-      } catch {
-        // ignore
+  useJarvisSSE({
+    onMetrics: setMetrics,
+    onAgents: setAgents,
+    onModels: (d) => {
+      setModelsData(d);
+      setModelError(d.last_error || '');
+    },
+    onActions: setActionsLog,
+    onTts: setTtsStatus,
+    onWebBridge: setWebBridgeStatus,
+    onDownload: (prog) => {
+      setModelsData((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          models: prev.models.map((m) =>
+            m.id === prog.id ? { ...m, status: prog.status as LocalModelItem['status'], download_progress: prog as unknown as LocalModelItem['download_progress'] } : m,
+          ),
+        };
+      });
+    },
+    onPrivacy: setPrivacyMode,
+    onToggleTalkHotkey: () => {
+      if (recording) {
+        void handleStopTalk();
+      } else {
+        void handleStartTalk({ autoStop: true });
       }
-    });
-    es.addEventListener('agents', (e) => {
-      try {
-        const d = JSON.parse((e as MessageEvent).data);
-        setAgents(d.agents || []);
-      } catch {
-        // ignore
+    },
+    onEmergencyStop: (cancelled) => {
+      stopAllTts();
+      discardRecording();
+      setContinuousMode(false);
+      setPendingAction(null);
+      setPlanPreview(null);
+      triggerError('已緊急停止所有動作');
+      setMessages((prev) => [
+        ...prev,
+        { id: `${Date.now()}-em`, role: 'assistant', text: `🛑 已緊急停止所有動作（已取消 ${cancelled} 項待確認操作）。` },
+      ]);
+    },
+    onRoutineResult: (d) => {
+      const rName = (d.routine as { name?: string } | undefined)?.name || '例行任務';
+      if (d.error) {
+        setMessages((prev) => [
+          ...prev,
+          { id: `${Date.now()}-rt`, role: 'assistant', text: `〔例行任務：${rName}〕失敗：${String(d.error)}` },
+        ]);
+        return;
       }
-    });
-    es.addEventListener('models', (e) => {
-      try {
-        const d = JSON.parse((e as MessageEvent).data);
-        setModelsData(d);
-        setModelError(d.last_error || '');
-      } catch {
-        // ignore
+      const reply = String(d.reply || '');
+      const vis = d.visual as HoloVisual | undefined;
+      const enrichedVisual: HoloVisual | null = vis
+        ? { ...vis, id: `${Date.now()}-rv`, timestamp: new Date().toLocaleTimeString(), source_model: String(d.model || '') }
+        : null;
+      if (enrichedVisual) {
+        setVisualHistory((prev) => [enrichedVisual, ...prev].slice(0, 8));
+        setActiveVisual(enrichedVisual);
+        setDeckSubView('data');
+        setWorkspace('holo');
       }
-    });
-    es.addEventListener('actions', (e) => {
-      try {
-        setActionsLog(JSON.parse((e as MessageEvent).data));
-      } catch {
-        // ignore
-      }
-    });
-    es.addEventListener('tts', (e) => {
-      try {
-        setTtsStatus(JSON.parse((e as MessageEvent).data));
-      } catch {
-        // ignore
-      }
-    });
-    es.addEventListener('web_bridge', (e) => {
-      try {
-        setWebBridgeStatus(JSON.parse((e as MessageEvent).data));
-      } catch {
-        // ignore
-      }
-    });
-    es.addEventListener('privacy', (e) => {
-      try {
-        const d = JSON.parse((e as MessageEvent).data);
-        if (d.mode) setPrivacyMode(d.mode as PrivacyMode);
-      } catch {
-        // ignore
-      }
-    });
-    es.addEventListener('hotkey', (e) => {
-      try {
-        const d = JSON.parse((e as MessageEvent).data);
-        if (d.action === 'toggle_talk') {
-          if (recorderRef.current && micStream) {
-            void handleStopTalkRef.current();
-          } else {
-            void handleStartTalkRef.current({ autoStop: true, wakeActivated: true });
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `${Date.now()}-rt`,
+          role: 'assistant',
+          text: `〔例行任務：${rName}〕\n${reply}`,
+          spoken_text: String(d.spoken_text || reply),
+          visual: enrichedVisual,
+          model: String(d.model || ''),
+          elapsed_ms: Number(d.elapsed_ms || 0),
+        },
+      ]);
+    },
+    onFolderWatch: (d) => {
+      const files = (d.new_files || []).join(', ');
+      setDoneText(`📂 ${d.path} 有 ${d.count} 個新檔案`);
+      setMessages((prev) => [
+        ...prev,
+        { id: `${Date.now()}-fw`, role: 'assistant', text: `📂 ${d.path} 有 ${d.count} 個新檔案：${files}` },
+      ]);
+    },
+    onUiUpdated: () => {
+      if (uiReloadingRef.current) return;
+      uiReloadingRef.current = true;
+      void (async () => {
+        try {
+          if ('serviceWorker' in navigator) {
+            const regs = await navigator.serviceWorker.getRegistrations();
+            await Promise.all(regs.map((r) => r.unregister()));
           }
+          if ('caches' in window) {
+            const keys = await caches.keys();
+            await Promise.all(keys.map((k) => caches.delete(k)));
+          }
+        } catch {
+          // ignore cache cleanup errors
+        } finally {
+          window.location.reload();
         }
-      } catch {
-        // ignore
-      }
-    });
-    es.addEventListener('emergency_stop', (e) => {
-      try {
-        const d = JSON.parse((e as MessageEvent).data);
-        if (activeAudioRef.current) {
-          activeAudioRef.current.pause();
-          activeAudioRef.current = null;
-        }
-        setTtsPhase('idle');
-        if (recorderRef.current) {
-          try { recorderRef.current.stop(); } catch { /* ignore */ }
-          recorderRef.current = null;
-        }
-        setRecording(false);
-        setMicStream(null);
-        setContinuousMode(false);
-        setPendingAction(null);
-        setPlanPreview(null);
-        triggerError('已緊急停止所有動作');
-        setMessages((prev) => [
-          ...prev,
-          { id: `${Date.now()}-em`, role: 'assistant', text: `🛑 已緊急停止所有動作（已取消 ${d.cancelled ?? 0} 項待確認操作）。` },
-        ]);
-      } catch {
-        // ignore
-      }
-    });
-    es.addEventListener('routine_result', (e) => {
-      try {
-        const d = JSON.parse((e as MessageEvent).data);
-        const rName = d.routine?.name || '例行任務';
-        if (d.error) {
-          setMessages((prev) => [
-            ...prev,
-            { id: `${Date.now()}-rt`, role: 'assistant', text: `〔例行任務：${rName}〕失敗：${d.error}` },
-          ]);
-          return;
-        }
-        const reply = d.reply || '';
-        const enrichedVisual: HoloVisual | null = d.visual
-          ? { ...d.visual, id: `${Date.now()}-rv`, timestamp: new Date().toLocaleTimeString(), source_model: d.model }
-          : null;
-        if (enrichedVisual) {
-          setVisualHistory((prev) => [enrichedVisual, ...prev].slice(0, 8));
-          setActiveVisual(enrichedVisual);
-          setDeckSubView('data');
-          setWorkspace('holo');
-        }
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `${Date.now()}-rt`,
-            role: 'assistant',
-            text: `〔例行任務：${rName}〕\n${reply}`,
-            spoken_text: d.spoken_text || reply,
-            visual: enrichedVisual,
-            model: d.model,
-            elapsed_ms: d.elapsed_ms,
-          },
-        ]);
-      } catch {
-        // ignore
-      }
-    });
-    es.addEventListener('folder_watch', (e) => {
-      try {
-        const d = JSON.parse((e as MessageEvent).data);
-        const files = (d.new_files || []).join(', ');
-        setDoneText(`📂 ${d.path} 有 ${d.count} 個新檔案`);
-        setMessages((prev) => [
-          ...prev,
-          { id: `${Date.now()}-fw`, role: 'assistant', text: `📂 ${d.path} 有 ${d.count} 個新檔案：${files}` },
-        ]);
-      } catch {
-        // ignore
-      }
-    });
-    es.addEventListener('download', (e) => {
-      try {
-        const prog = JSON.parse((e as MessageEvent).data);
-        setModelsData((prev) => {
-          if (!prev) return prev;
-          return {
-            ...prev,
-            models: prev.models.map((m) =>
-              m.id === prog.id ? { ...m, status: prog.status, download_progress: prog } : m,
-            ),
-          };
-        });
-      } catch {
-        // ignore
-      }
-    });
-    return () => es.close();
-  }, [refreshState]);
+      })();
+    },
+  });
 
   const handleSelectModel = useCallback(async (model: LocalModelItem) => {
     if (model.status === 'not_downloaded') {
-      const r = await fetch(`/api/jarvis/models/${encodeURIComponent(model.id)}/download-preview`);
+      const r = await jarvisFetch(`/api/jarvis/models/${encodeURIComponent(model.id)}/download-preview`);
       if (r.ok) {
         setDownloadPreview(await r.json());
       }
@@ -405,7 +396,7 @@ export function JarvisWorkspacePage() {
     setModelError('');
     setPlannedText(`卸載舊模型並載入 ${model.name}`);
     try {
-      const r = await fetch('/api/jarvis/models/load', {
+      const r = await jarvisFetch('/api/jarvis/models/load', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ model_id: model.id }),
@@ -427,7 +418,7 @@ export function JarvisWorkspacePage() {
   }, [refreshState]);
 
   const handleUnloadModel = useCallback(async () => {
-    await fetch('/api/jarvis/models/unload', { method: 'POST' });
+    await jarvisFetch('/api/jarvis/models/unload', { method: 'POST' });
     setDoneText('已卸載目前模型，釋放 VRAM');
     await refreshState();
   }, [refreshState]);
@@ -436,7 +427,7 @@ export function JarvisWorkspacePage() {
     if (!downloadPreview) return;
     const id = downloadPreview.id;
     setDownloadPreview(null);
-    await fetch('/api/jarvis/models/download', {
+    await jarvisFetch('/api/jarvis/models/download', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model_id: id }),
@@ -446,7 +437,7 @@ export function JarvisWorkspacePage() {
   }, [downloadPreview, refreshState]);
 
   const handleCancelDownload = useCallback(async (modelId: string) => {
-    await fetch('/api/jarvis/models/download/cancel', {
+    await jarvisFetch('/api/jarvis/models/download/cancel', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model_id: modelId }),
@@ -455,155 +446,180 @@ export function JarvisWorkspacePage() {
     await refreshState();
   }, [refreshState]);
 
-  const playCantoneseTTS = useCallback(async (text: string, force = false) => {
-    if (!force && (ttsMuted || !ttsAutoPlay)) return;
-    if (activeAudioRef.current) {
-      activeAudioRef.current.pause();
-      activeAudioRef.current = null;
-    }
-    setTtsPhase('synthesizing');
-    try {
-      const r = await fetch('/api/jarvis/tts/speak', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text }),
-      });
-      if (!r.ok) {
-        const err = await r.json().catch(() => ({}));
-        setTtsStatus((prev) => ({ ...prev, ready: false, mode: 'text_only', error: err.error || '文字模式' }));
-        setTtsPhase('idle');
-        return;
-      }
-      const blob = await r.blob();
-      const url = URL.createObjectURL(blob);
-      const audio = new Audio(url);
-      activeAudioRef.current = audio;
-      audioCtrlRef.current?.attachTtsAudio(audio);
-      setTtsPhase('playing');
-      audio.onended = () => {
-        audioCtrlRef.current?.detachTtsAudio();
-        URL.revokeObjectURL(url);
-        if (activeAudioRef.current === audio) activeAudioRef.current = null;
-        setTtsPhase('idle');
-        if (continuousModeRef.current && micOn && !pendingAction) {
-          window.setTimeout(() => void handleStartTalkRef.current({ autoStop: true }), 400);
-        }
-      };
-      audio.onerror = () => {
-        audioCtrlRef.current?.detachTtsAudio();
-        URL.revokeObjectURL(url);
-        setTtsPhase('idle');
-      };
-      await audio.play();
-    } catch (err) {
-      setTtsPhase('idle');
-      setDoneText(`語音播放失敗：${err instanceof Error ? err.message : String(err)}`);
-    }
-  }, [ttsAutoPlay, ttsMuted]);
-
   const sendPrompt = useCallback(async (text: string) => {
     const q = text.trim();
-    if (!q || sending) return;
+    if (!q || chatAbortControllerRef.current) return;
+    const abortController = new AbortController();
+    chatAbortControllerRef.current = abortController;
     setSending(true);
+    setFallbackOffer(null);
     setHeardText(q);
     setSubtitle(q);
-    setPlannedText('分析指令與本機模型推論中...');
-    setMessages((prev) => [...prev, { id: `${Date.now()}-u`, role: 'user', text: q }]);
+    setPlannedText('分析指令與模型推論中...');
+    const streamMsgId = `${Date.now()}-a`;
+    setMessages((prev) => [
+      ...prev,
+      { id: `${Date.now()}-u`, role: 'user', text: q },
+      { id: streamMsgId, role: 'assistant', text: '' },
+    ]);
 
     try {
       const history = messages.slice(-8).map((m) => ({ role: m.role, content: m.text }));
-      const r = await fetch('/api/jarvis/chat', {
+      const r = await jarvisFetch('/api/jarvis/chat/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: q, history, speak: true }),
+        signal: abortController.signal,
       });
-      const data = await r.json();
-      if (!r.ok) {
-        throw new Error(data.detail || '推論失敗');
-      }
-      if (data.tts) setTtsStatus(data.tts);
-
-      if (data.kind === 'confirm_required' && data.pending_action) {
-        setPendingAction(data.pending_action);
-        setPlannedText(`等待確認：${data.pending_action.title}`);
-        setDoneText('未確認前不執行');
-        return;
+      if (!r.ok || !r.body) {
+        const errData = await r.json().catch(() => ({}));
+        throw new Error(errData.detail || '串流推論失敗');
       }
 
-      if (data.kind === 'plan_preview' && data.plan) {
-        setPlanPreview(data.plan);
-        setPlannedText(`等待批核：${data.plan.title}`);
-        setDoneText('未批核前不執行');
-        return;
-      }
+      const reader = r.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      let currentEv = 'message';
+      let gotSentenceTts = false;
 
-      if (data.kind === 'whitelist' && data.ui_event) {
-        const ev = data.ui_event;
-        if (ev.type === 'control_3d') {
-          if (ev.action === 'explode') setExplodeTarget(1);
-          if (ev.action === 'assemble') setExplodeTarget(0);
-          if (ev.action === 'rotate') setRotateDelta((p) => ({ dx: 0.9, dy: 0.15, seq: p.seq + 1 }));
-        } else if (ev.type === 'switch_workspace') {
-          setWorkspace(ev.workspace);
-        } else if (ev.type === 'switch_model') {
-          const found = modelsData?.models.find((m) => m.id === ev.model_id);
-          if (found) void handleSelectModel(found);
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const parts = buf.split('\n');
+        buf = parts.pop() || '';
+        for (const rawLine of parts) {
+          const ln = rawLine.trimEnd();
+          if (ln.startsWith('event:')) {
+            currentEv = ln.slice(6).trim();
+          } else if (ln.startsWith('data:')) {
+            const dataStr = ln.slice(5).trim();
+            if (!dataStr) continue;
+            const payload = JSON.parse(dataStr);
+            if (currentEv === 'delta' && payload.delta) {
+              setMessages((prev) =>
+                prev.map((m) => (m.id === streamMsgId ? { ...m, text: m.text + String(payload.delta) } : m)),
+              );
+            } else if (currentEv === 'sentence' && payload.sentence) {
+              gotSentenceTts = true;
+              enqueueSentence(String(payload.sentence));
+            } else if (currentEv === 'error') {
+              setFallbackOffer({
+                prompt: q,
+                candidates: Array.isArray(payload.fallback_candidates) ? payload.fallback_candidates : [],
+              });
+              throw new Error(payload.detail || '推論失敗');
+            } else if (currentEv === 'complete') {
+              if (payload.tts) setTtsStatus(payload.tts);
+              if (payload.kind === 'confirm_required' && payload.pending_action) {
+                setMessages((prev) => prev.filter((m) => m.id !== streamMsgId));
+                setPendingAction(payload.pending_action);
+                setPlannedText(`等待確認：${payload.pending_action.title}`);
+                setDoneText('未確認前不執行');
+                return;
+              }
+              if (payload.kind === 'plan_preview' && payload.plan) {
+                setMessages((prev) => prev.filter((m) => m.id !== streamMsgId));
+                setPlanPreview(payload.plan);
+                setPlannedText(`等待批核：${payload.plan.title}`);
+                setDoneText('未批核前不執行');
+                return;
+              }
+              if (payload.kind === 'whitelist' && payload.ui_event) {
+                const ev = payload.ui_event;
+                if (ev.type === 'control_3d') {
+                  if (ev.action === 'explode') setExplodeTarget(1);
+                  if (ev.action === 'assemble') setExplodeTarget(0);
+                  if (ev.action === 'rotate') setRotateDelta((p) => ({ dx: 0.9, dy: 0.15, seq: p.seq + 1 }));
+                } else if (ev.type === 'switch_workspace') {
+                  const target = WORKSPACES.find((ws) => ws.id === ev.workspace);
+                  if (target) setWorkspace(target.id);
+                } else if (ev.type === 'switch_model') {
+                  const found = modelsData?.models.find((m) => m.id === ev.model_id);
+                  if (found) void handleSelectModel(found);
+                }
+              }
+              const reply = String(payload.reply || '');
+              const enrichedVisual: HoloVisual | null = payload.visual
+                ? {
+                    ...payload.visual,
+                    id: `${Date.now()}-v`,
+                    timestamp: new Date().toLocaleTimeString(),
+                    source_model: payload.model,
+                  }
+                : null;
+              if (enrichedVisual) {
+                setVisualHistory((prev) => [enrichedVisual, ...prev].slice(0, 8));
+                setActiveVisual(enrichedVisual);
+                setDeckSubView('data');
+                setWorkspace('holo');
+              }
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === streamMsgId
+                    ? {
+                        ...m,
+                        text: reply,
+                        spoken_text: payload.spoken_text || reply,
+                        visual: enrichedVisual,
+                        model: payload.model,
+                        elapsed_ms: payload.elapsed_ms,
+                        route_reason: payload.route_reason,
+                      }
+                    : m,
+                ),
+              );
+              setDoneText(`已回覆（${payload.elapsed_ms ?? 0} ms）`);
+              setAnsweringPulse(true);
+              window.setTimeout(() => setAnsweringPulse(false), 2200);
+              const toSpeak = payload.spoken_text || reply;
+              if (!gotSentenceTts && toSpeak && !ttsMuted && ttsAutoPlay) {
+                void playCantoneseTTS(toSpeak);
+              }
+            }
+          }
         }
       }
-
-      const reply = data.reply || '';
-      const enrichedVisual: HoloVisual | null = data.visual
-        ? {
-            ...data.visual,
-            id: `${Date.now()}-v`,
-            timestamp: new Date().toLocaleTimeString(),
-            source_model: data.model,
-          }
-        : null;
-      if (enrichedVisual) {
-        setVisualHistory((prev) => [enrichedVisual, ...prev].slice(0, 8));
-        setActiveVisual(enrichedVisual);
-        setDeckSubView('data');
-        setWorkspace('holo');
-      }
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `${Date.now()}-a`,
-          role: 'assistant',
-          text: reply,
-          spoken_text: data.spoken_text || reply,
-          visual: enrichedVisual,
-          model: data.model,
-          elapsed_ms: data.elapsed_ms,
-          route_reason: data.route_reason,
-        },
-      ]);
-      setDoneText(`已回覆（${data.elapsed_ms ?? 0} ms）`);
-      setAnsweringPulse(true);
-      window.setTimeout(() => setAnsweringPulse(false), 2200);
-      const toSpeak = data.spoken_text || reply;
-      if (toSpeak && !ttsMuted && ttsAutoPlay) {
-        void playCantoneseTTS(toSpeak);
-      } else if (continuousModeRef.current && micOn && !pendingAction) {
-        window.setTimeout(() => void handleStartTalkRef.current({ autoStop: true }), 400);
-      }
     } catch (err) {
+      if (abortController.signal.aborted) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === streamMsgId
+              ? { ...m, text: m.text ? `${m.text}\n\n（已停止生成）` : '已停止生成' }
+              : m,
+          ),
+        );
+        setPlannedText('已停止');
+        setDoneText('已停止 AI 回覆');
+        return;
+      }
       const msg = err instanceof Error ? err.message : String(err);
       triggerError(msg);
-      setMessages((prev) => [...prev, { id: `${Date.now()}-e`, role: 'assistant', text: `錯誤：${msg}` }]);
+      setMessages((prev) =>
+        prev.map((m) => (m.id === streamMsgId ? { ...m, text: `錯誤：${msg}` } : m)),
+      );
       setDoneText(`發生錯誤：${msg}`);
     } finally {
-      setSending(false);
+      if (chatAbortControllerRef.current === abortController) {
+        chatAbortControllerRef.current = null;
+        setSending(false);
+      }
     }
-  }, [handleSelectModel, messages, modelsData?.models, playCantoneseTTS, sending]);
+  }, [enqueueSentence, handleSelectModel, messages, modelsData?.models, playCantoneseTTS, triggerError, ttsAutoPlay, ttsMuted]);
+
+  const stopPrompt = useCallback(() => {
+    const controller = chatAbortControllerRef.current;
+    if (!controller) return;
+    controller.abort();
+    stopAllTts();
+  }, [stopAllTts]);
 
   const handleConfirmPilot = useCallback(async (approved: boolean) => {
     if (!pendingAction) return;
     const id = pendingAction.action_id;
     setPendingAction(null);
     setPlannedText(approved ? '執行 OpenUltron Pilot 中...' : '已取消操作');
-    const r = await fetch(`/api/jarvis/actions/${id}/confirm`, {
+    const r = await jarvisFetch(`/api/jarvis/actions/${id}/confirm`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ approved }),
@@ -613,149 +629,43 @@ export function JarvisWorkspacePage() {
     setMessages((prev) => [...prev, { id: `${Date.now()}-p`, role: 'assistant', text: data.reply || '' }]);
   }, [pendingAction]);
 
-  const handleStartTalk = useCallback(async (opts?: { autoStop?: boolean; wakeActivated?: boolean }) => {
-    if ((!micOn && !opts?.wakeActivated) || recording) return;
-    if (activeAudioRef.current) {
-      activeAudioRef.current.pause();
-      activeAudioRef.current = null;
-      audioCtrlRef.current?.detachTtsAudio();
-      setTtsPhase('idle');
-    }
-    try {
-      const rec = new WavRecorder();
-      recorderRef.current = rec;
-      const useAutoStop = opts?.autoStop || continuousModeRef.current;
-      const stream = await rec.start(
-        selectedMicId || undefined,
-        useAutoStop
-          ? {
-              autoStop: {
-                threshold: thresholdFromSensitivity(vadSensitivityRef.current),
-                silenceMs: 1400,
-                noSpeechTimeoutMs: 8000,
-                maxMs: 20000,
-                onAutoStop: (reason) => {
-                  if (reason === 'no_speech') {
-                    try { recorderRef.current?.stop(); } catch { /* ignore */ }
-                    recorderRef.current = null;
-                    setRecording(false);
-                    setMicStream(null);
-                    setDoneText('連續對話已暫停（冇聽到聲音）');
-                  } else {
-                    void handleStopTalkRef.current();
-                  }
-                },
-              },
-            }
-          : undefined,
-      );
-      setMicStream(stream);
-      setRecording(true);
-      setHeardText('正在聆聽廣東話...');
-    } catch (err) {
-      setDoneText(`麥克風錯誤：${err instanceof Error ? err.message : String(err)}`);
-    }
-  }, [micOn, recording, selectedMicId]);
-
-  const handleStopTalk = useCallback(async () => {
-    if (!recording || !recorderRef.current) return;
-    setRecording(false);
-    const wavBlob = recorderRef.current.stop();
-    setMicStream(null);
-    setPlannedText('SenseVoiceSmall 本機廣東話聽寫中...');
-
-    const fd = new FormData();
-    fd.append('file', wavBlob, 'speech.wav');
-    try {
-      const r = await fetch('/api/jarvis/stt/transcribe', { method: 'POST', body: fd });
-      const data = await r.json();
-      if (!r.ok) throw new Error(data.detail || '聽寫失敗');
-      const text = (data.text || '').trim();
-      setSubtitle(text || '（未能辨識出語音）');
-      if (text) {
-        await sendPrompt(text);
-      } else {
-        setDoneText('未聽清楚，請再講一次');
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setDoneText(`聽寫失敗：${msg}`);
-    }
-  }, [recording, sendPrompt]);
-
-  useEffect(() => {
-    handleStartTalkRef.current = handleStartTalk;
-  }, [handleStartTalk]);
-
-  useEffect(() => {
-    handleStopTalkRef.current = handleStopTalk;
-  }, [handleStopTalk]);
-
   useEffect(() => {
     sendPromptRef.current = sendPrompt;
   }, [sendPrompt]);
 
   const wakeWordListening = wakeWordEnabled && !recording;
-
-  useEffect(() => {
-    if (!wakeWordListening) return;
-    const listener = new WakeWordListener();
-    void listener.start({
-      deviceId: selectedMicId || undefined,
-      threshold: Math.max(0.012, thresholdFromSensitivity(vadSensitivity) * 0.9),
-      onBurst: async (wav) => {
-        const fd = new FormData();
-        fd.append('file', wav, 'wake.wav');
-        try {
-          const r = await fetch('/api/jarvis/wake/check', { method: 'POST', body: fd });
-          if (!r.ok) return;
-          const data = await r.json();
-          if (!data.matched) return;
-          listener.setCooldown(1500);
-          if (!ttsMutedRef.current) playWakeChime();
-          const ww = data.wake_word || 'Jarvis';
-          setMicOn(true);
-          setHeardText(`已喚醒（${ww}）`);
-          if (data.command) {
-            setSubtitle(data.command);
-            void sendPromptRef.current(data.command);
-          } else {
-            setSubtitle(`${ww}，請講指令…`);
-            void handleStartTalkRef.current({ autoStop: true, wakeActivated: true });
-          }
-        } catch {
-          // ignore transient network errors
-        }
-      },
-    });
-    return () => listener.stop();
-  }, [wakeWordListening, selectedMicId, vadSensitivity]);
+  useWakeWord({
+    listening: wakeWordListening,
+    selectedMicId,
+    vadSensitivity,
+    ttsMuted,
+    onHeard: ({ text, matched }) => {
+      if (!text) return;
+      setSubtitle(matched ? text : `監聽：${text}`);
+    },
+    onWoken: ({ wakeWord, command }) => {
+      setMicOn(true);
+      setHeardText(`已喚醒（${wakeWord}）`);
+      if (command) {
+        setSubtitle(command);
+        void sendPromptRef.current(command);
+      } else {
+        setSubtitle('');
+        void handleStartTalk({ autoStop: true, wakeActivated: true });
+      }
+    },
+  });
 
   const toggleWakeWord = useCallback(() => {
     const next = !wakeWordEnabled;
     setWakeWordEnabled(next);
     localStorage.setItem('jarvis_wake_word', String(next));
-    void fetch('/api/jarvis/preferences', {
+    void jarvisFetch('/api/jarvis/preferences', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ wake_word_enabled: next }),
     });
   }, [wakeWordEnabled]);
-
-  useEffect(() => {
-    if (ttsPhase !== 'playing' || !bargeIn || !micOn || recording) return;
-    const mon = new VoiceActivityMonitor();
-    void mon.start(
-      selectedMicId || undefined,
-      thresholdFromSensitivity(vadSensitivity) + 0.01,
-      300,
-      () => {
-        mon.stop();
-        void handleStartTalkRef.current({ autoStop: true });
-      },
-    );
-    return () => mon.stop();
-  }, [ttsPhase, bargeIn, micOn, recording, selectedMicId, vadSensitivity]);
 
   const handleGestureRotate = useCallback((dx: number, dy: number) => {
     setRotateDelta((p) => ({ dx, dy, seq: p.seq + 1 }));
@@ -771,7 +681,7 @@ export function JarvisWorkspacePage() {
   const handleCycleAgentStatus = useCallback(async (ag: AgentItem) => {
     const order: AgentItem['status'][] = ['idle', 'working', 'waiting', 'done'];
     const next = order[(order.indexOf(ag.status) + 1) % order.length];
-    await fetch('/api/jarvis/agents', {
+    await jarvisFetch('/api/jarvis/agents', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id: ag.id, status: next }),
@@ -779,7 +689,7 @@ export function JarvisWorkspacePage() {
   }, []);
 
   const runSelfCheck = useCallback(async () => {
-    const r = await fetch('/api/jarvis/check');
+    const r = await jarvisFetch('/api/jarvis/check');
     if (r.ok) setCheckReport(await r.json());
   }, []);
 
@@ -788,16 +698,12 @@ export function JarvisWorkspacePage() {
 
   const toggleVoiceDisabled = useCallback(() => {
     const nextMuted = !ttsMuted;
-    if (nextMuted && activeAudioRef.current) {
-      activeAudioRef.current.pause();
-      activeAudioRef.current = null;
-      setTtsPhase('idle');
-    }
+    if (nextMuted) stopAllTts();
     setTtsMuted(nextMuted);
     setTtsAutoPlay(!nextMuted);
     localStorage.setItem('jarvis_tts_muted', String(nextMuted));
     localStorage.setItem('jarvis_tts_autoplay', String(!nextMuted));
-    void fetch('/api/jarvis/preferences', {
+    void jarvisFetch('/api/jarvis/preferences', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ tts_muted: nextMuted, tts_auto_play: !nextMuted }),
@@ -813,14 +719,7 @@ export function JarvisWorkspacePage() {
   }, []);
 
   const activeModelId = useMemo(() => modelsData?.active_model?.id ?? '', [modelsData]);
-  const vramRatio = useMemo(() => {
-    const used = metrics?.vram_used_mib ?? 0;
-    const total = metrics?.vram_total_mib ?? 1;
-    return total > 0 ? used / total : 0;
-  }, [metrics]);
-  const vramWarn = vramRatio >= 0.85;
-  const vramCrit = vramRatio >= 0.9;
-  const effectivePerfMode = performanceMode || prefersReducedMotion || vramRatio >= 0.92;
+  const effectivePerfMode = performanceMode || prefersReducedMotion || shouldAutoEnablePerformanceMode(metrics);
 
   const [nowTime, setNowTime] = useState(() => new Date());
   useEffect(() => {
@@ -853,175 +752,43 @@ export function JarvisWorkspacePage() {
       )}
 
       {/* 頂部列：左側狀態、中央系統時間、右側模型及控制 */}
-      <header className="jarvis-chamfer jarvis-corner-ticks relative z-10 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 xl:grid xl:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-2 text-cyan-300">
-            <Sparkles className="h-4 w-4" />
-            <span className="jarvis-font-display text-base font-bold tracking-wider">JARVIS 全息指揮艙</span>
-          </div>
-          <span className={`flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${stMeta.pill}`}>
-            <span className={`h-2 w-2 rounded-full ${stMeta.dot}`} />
-            {stMeta.text}
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              setSettingsInitialTab('privacy');
-              setSettingsOpen(true);
-            }}
-            className={`flex items-center gap-1 rounded border px-2 py-1 text-xs font-medium transition ${
-              privacyMode === 'strict'
-                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
-                : privacyMode === 'guarded'
-                  ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200'
-                  : 'border-amber-500/50 bg-amber-500/15 text-amber-200'
-            }`}
-            title="私隱模式（點擊切換）"
-          >
-            <ShieldCheck className="h-3.5 w-3.5" />
-            <span className="hidden xl:inline">
-              {privacyMode === 'strict' ? '純本機' : privacyMode === 'guarded' ? '脫敏' : '標準'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              const next = !webSearchEnabled;
-              setWebSearchEnabled(next);
-              void fetch('/api/jarvis/preferences', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ web_search_enabled: next }),
-              });
-            }}
-            className={`flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
-              webSearchEnabled
-                ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-300 hover:bg-cyan-500/25'
-                : 'border-slate-700 bg-slate-800/80 text-slate-400 hover:text-slate-200'
-            }`}
-            title="點擊切換聯網搜尋開關"
-          >
-            <Globe className="h-3 w-3" />
-            {webSearchEnabled ? '聯網搜尋：開' : '聯網搜尋：關'}
-          </button>
-        </div>
-
-        <div className="flex items-center gap-2 rounded-full border border-cyan-500/35 bg-slate-950/85 px-3.5 py-1 shadow-[0_0_12px_rgba(34,211,238,0.12)]">
-          <Clock className="h-4 w-4 text-cyan-400" />
-          <span className="jarvis-font-mono text-lg font-bold tracking-wider text-cyan-200 tabular-nums">{clockTime}</span>
-          <span className="jarvis-font-mono hidden text-[11px] text-slate-400 xl:inline">{clockDate}</span>
-        </div>
-
-        <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
-          <div className="flex items-center gap-2 rounded-full border border-cyan-400/45 bg-slate-950/90 px-3 py-1 shadow-[0_0_14px_rgba(34,211,238,0.16)]">
-            <span
-              className={`h-2 w-2 rounded-full ${
-                activeModelId ? 'animate-pulse bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-slate-600'
-              }`}
-            />
-            <select
-              id="model-select"
-              aria-label="目前模型"
-              value={activeModelId}
-              disabled={busyModelId !== null}
-              onChange={(e) => {
-                const found = modelsData?.models.find((m) => m.id === e.target.value);
-                if (found) void handleSelectModel(found);
-              }}
-              className="max-w-[230px] bg-transparent text-xs font-medium text-cyan-100 outline-none"
-            >
-              <option value="" className="bg-slate-950">-- 請選擇模型 --</option>
-              {(modelsData?.models ?? []).map((m) => {
-                if (m.source === 'web_bridge') {
-                  const onlineTag = m.bridge_online ? '已連線' : '未連線';
-                  const useTag = m.status === 'running' ? '使用中' : '省算力';
-                  return (
-                    <option key={m.id} value={m.id} className="bg-slate-950">
-                      {m.name} · [{useTag} · {onlineTag}]
-                    </option>
-                  );
-                }
-                const stLabel =
-                  m.status === 'running'
-                    ? '運行中'
-                    : m.status === 'downloading'
-                      ? `下載中 ${m.download_progress?.percent ?? 0}%`
-                      : m.status === 'not_downloaded'
-                        ? '未下載'
-                        : '已下載';
-                return (
-                  <option key={m.id} value={m.id} className="bg-slate-950">
-                    {m.name} · {m.size_gb} GB · [{stLabel}]
-                  </option>
-                );
-              })}
-            </select>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              const next = !performanceMode;
-              setPerformanceMode(next);
-              localStorage.setItem('jarvis_perf_mode', String(next));
-              void fetch('/api/jarvis/preferences', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ performance_mode: next }),
-              });
-            }}
-            className={`flex items-center gap-1 rounded border px-2 py-1 text-xs font-medium transition ${
-              effectivePerfMode
-                ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
-                : 'border-slate-700 bg-slate-900/80 text-slate-300 hover:border-cyan-500/40'
-            }`}
-            title="關閉粒子、模糊與動畫以節省 GPU/VRAM"
-          >
-            <Zap className="h-3.5 w-3.5" />
-            <span>{effectivePerfMode ? '效能模式：開' : '效能模式'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void runSelfCheck()}
-            className="flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1.5 text-xs font-medium text-cyan-200 hover:bg-cyan-500/25"
-          >
-            <ShieldCheck className="h-3.5 w-3.5" />
-            自檢
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void fetch('/api/jarvis/emergency-stop', { method: 'POST' })}
-            className="flex items-center gap-1 rounded border border-rose-500/60 bg-rose-600/20 px-2 py-1 text-xs font-semibold text-rose-200 hover:bg-rose-600/35"
-            title="緊急停止（Ctrl+Alt+Shift+J）"
-          >
-            <OctagonX className="h-3.5 w-3.5" />
-            <span className="hidden xl:inline">急停</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setSettingsInitialTab('audio');
-              setSettingsOpen(true);
-            }}
-            className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:border-cyan-500/40 hover:text-white"
-            title="音訊與廣東話語音設定"
-          >
-            <Settings className="h-3.5 w-3.5" />
-            設定
-          </button>
-          <button
-            type="button"
-            onClick={toggleFullscreen}
-            className="rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-slate-300 hover:text-white"
-            title="切換全螢幕"
-          >
-            {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-          </button>
-        </div>
-      </header>
+      <TopBar
+        visualState={visualState}
+        stateMeta={stMeta}
+        privacyMode={privacyMode}
+        webSearchEnabled={webSearchEnabled}
+        onToggleWebSearch={() => {
+          const next = !webSearchEnabled;
+          setWebSearchEnabled(next);
+          void jarvisFetch('/api/jarvis/preferences', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ web_search_enabled: next }),
+          });
+        }}
+        modelsData={modelsData}
+        activeModelId={activeModelId}
+        busyModelId={busyModelId}
+        onSelectModel={(found) => void handleSelectModel(found)}
+        effectivePerfMode={effectivePerfMode}
+        onTogglePerfMode={() => {
+          const next = !performanceMode;
+          setPerformanceMode(next);
+          localStorage.setItem('jarvis_perf_mode', String(next));
+          void jarvisFetch('/api/jarvis/preferences', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ performance_mode: next }),
+          });
+        }}
+        onRunSelfCheck={() => void runSelfCheck()}
+        onOpenSettings={(tab) => {
+          setSettingsInitialTab(tab);
+          setSettingsOpen(true);
+        }}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={toggleFullscreen}
+      />
 
       {modelError && (
         <div className="rounded-lg border border-rose-500/60 bg-rose-950/70 px-3 py-1.5 text-xs text-rose-200">
@@ -1041,14 +808,14 @@ export function JarvisWorkspacePage() {
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => void fetch('/api/jarvis/web-bridge/open-chrome-extensions', { method: 'POST' })}
+                onClick={() => void jarvisFetch('/api/jarvis/web-bridge/open-chrome-extensions', { method: 'POST' })}
                 className="rounded border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25"
               >
                 1. 開啟 Chrome 擴充功能頁
               </button>
               <button
                 type="button"
-                onClick={() => void fetch('/api/jarvis/web-bridge/open-extensions-folder', { method: 'POST' })}
+                onClick={() => void jarvisFetch('/api/jarvis/web-bridge/open-extensions-folder', { method: 'POST' })}
                 className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-slate-200 hover:bg-slate-700"
               >
                 2. 開啟擴充功能資料夾
@@ -1056,7 +823,7 @@ export function JarvisWorkspacePage() {
               <button
                 type="button"
                 onClick={() =>
-                  void fetch('/api/jarvis/web-bridge/open-provider', {
+                  void jarvisFetch('/api/jarvis/web-bridge/open-provider', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ provider: modelsData.active_model?.id.replace('web-bridge:', '') || 'gemini' }),
@@ -1121,20 +888,22 @@ export function JarvisWorkspacePage() {
           </div>
 
           <WebcamGesturePiP
-            projectionVisible={workspace === '3d' || (workspace === 'holo' && !(activeVisual && deckSubView === 'data'))}
+            projectionVisible={workspace === 'holo' && !(activeVisual && deckSubView === 'data')}
             cameraOn={cameraOn}
             micOn={micOn}
             onToggleCamera={() => setCameraOn((v) => !v)}
             onToggleMic={() => setMicOn((v) => !v)}
             onGestureRotate={handleGestureRotate}
             onGestureZoom={adjustZoom}
+            onGestureExplodeLevel={setExplodeTarget}
+            onGestureSpin={(vx, vy) => setSpinImpulse((p) => ({ vx, vy, seq: p.seq + 1 }))}
             onGestureExplode={handleGestureExplode}
             onGestureAssemble={handleGestureAssemble}
             onGestureWaveWorkspace={handleGestureWaveWorkspace}
           />
         </aside>
 
-        {/* 中央：全息指揮艙 / 3D / Agent 監控 / 模型管理 / 指令紀錄 */}
+        {/* 中央：全息指揮艙 / Agent 監控 / 模型管理 / 指令紀錄 */}
         <main className="col-span-7 min-h-0">
           {workspace === 'holo' && (
             activeVisual && deckSubView === 'data' ? (
@@ -1145,7 +914,7 @@ export function JarvisWorkspacePage() {
                   setActiveVisual(v);
                   setDeckSubView('data');
                 }}
-                onBackTo3D={() => setDeckSubView('core')}
+                onBackToCore={() => setDeckSubView('core')}
               />
             ) : (
               <Viewport3D
@@ -1154,6 +923,7 @@ export function JarvisWorkspacePage() {
                 cameraOn={cameraOn}
                 explodeTarget={explodeTarget}
                 rotateDelta={rotateDelta}
+                spinImpulse={spinImpulse}
                 visualState={visualState}
                 performanceMode={effectivePerfMode}
                 audioController={audioCtrlRef.current}
@@ -1171,28 +941,17 @@ export function JarvisWorkspacePage() {
               />
             )
           )}
-          {workspace === '3d' && (
-            <Viewport3D
-              zoom={zoom}
-              onZoom={adjustZoom}
-              cameraOn={cameraOn}
-              explodeTarget={explodeTarget}
-              rotateDelta={rotateDelta}
-              visualState={visualState}
+          {workspace === 'agents' && (
+            <AgentTelemetryView
+              metrics={metrics}
+              agents={agents}
+              onCycleAgentStatus={handleCycleAgentStatus}
               performanceMode={effectivePerfMode}
-              audioController={audioCtrlRef.current}
-              micEnabled={micOn}
-              onExplosionChange={setExplodeTarget}
-              onRotateStep={() => setRotateDelta((p) => ({ dx: 0.9, dy: 0.1, seq: p.seq + 1 }))}
-              onResetRequest={() => {
-                setZoom(1);
-                setExplodeTarget(0);
-                setRotateDelta((p) => ({ dx: 0, dy: 0, seq: p.seq + 1 }));
+              onEnablePerformanceMode={() => {
+                setPerformanceMode(true);
+                localStorage.setItem('jarvis_perf_mode', 'true');
               }}
             />
-          )}
-          {workspace === 'agents' && (
-            <AgentTelemetryView metrics={metrics} agents={agents} onCycleAgentStatus={handleCycleAgentStatus} />
           )}
           {workspace === 'models' && (
             <ModelManagerView
@@ -1204,19 +963,19 @@ export function JarvisWorkspacePage() {
             />
           )}
           {workspace === 'logs' && (
-            <div className="flex h-full flex-col gap-2 overflow-y-auto rounded-xl border border-cyan-500/25 bg-slate-950/80 p-4">
-              <h2 className="text-base font-bold text-cyan-200">白名單與 OpenUltron Pilot 指令紀錄</h2>
-              {actionsLog.length === 0 && <div className="text-xs text-slate-400">暫無指令紀錄</div>}
-              {actionsLog.slice().reverse().map((item, i) => (
-                <div key={`${item.ts}-${i}`} className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-cyan-200">{item.title}</span>
-                    <span className="text-[11px] text-slate-400">{item.ts} · {item.status}</span>
-                  </div>
-                  <div className="mt-1 text-slate-300">{item.detail}</div>
-                </div>
-              ))}
-            </div>
+            <ActivityCenter
+              actions={actionsLog}
+              messages={messages}
+              onRetry={(text) => void sendPrompt(text)}
+              onClear={() => setActionsLog([])}
+            />
+          )}
+          {workspace === 'ecosystem' && (
+            <EcosystemWorkspace
+              activeModelName={modelsData?.active_model?.name || ''}
+              privacyMode={privacyMode}
+              onSummarizeDiff={(prompt) => void sendPrompt(prompt)}
+            />
           )}
         </main>
 
@@ -1265,19 +1024,22 @@ export function JarvisWorkspacePage() {
                     : 'mr-4 border border-cyan-500/20 bg-slate-900/85 text-slate-100'
                 }`}
               >
-                <div className="whitespace-pre-wrap">{m.text}</div>
-                {m.role === 'assistant' && (
-                  <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-400">
+                <div className="whitespace-pre-wrap break-words select-text">{m.text}</div>
+                <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                  {m.role === 'assistant' ? (
                     <span className="jarvis-font-mono">
                       {m.model ? `${m.model} · ${m.elapsed_ms ?? 0} ms` : ''}
                       {m.route_reason ? ` · ${m.route_reason}` : ''}
                     </span>
-                    <div className="flex items-center gap-1">
+                  ) : <span />}
+                  <div className="flex items-center gap-1">
+                    {m.role === 'assistant' && (
+                      <>
                       {m.plan_id && (
                         <button
                           type="button"
                           onClick={async () => {
-                            const r = await fetch(`/api/jarvis/plans/${encodeURIComponent(m.plan_id!)}/undo`, { method: 'POST' });
+                            const r = await jarvisFetch(`/api/jarvis/plans/${encodeURIComponent(m.plan_id!)}/undo`, { method: 'POST' });
                             const d = await r.json().catch(() => ({}));
                             setMessages((prev) => [
                               ...prev,
@@ -1310,12 +1072,78 @@ export function JarvisWorkspacePage() {
                         <Volume2 className="h-3 w-3" />
                         朗讀
                       </button>
-                    </div>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void copyMessage(m)}
+                      aria-label={
+                        copyFeedback?.messageId === m.id
+                          ? copyFeedback.status === 'copied' ? '已複製訊息' : '複製失敗'
+                          : '複製訊息'
+                      }
+                      title={
+                        copyFeedback?.messageId === m.id
+                          ? copyFeedback.status === 'copied' ? '已複製' : '複製失敗，請確認剪貼簿權限'
+                          : '複製訊息'
+                      }
+                      className={`flex items-center gap-1 rounded border px-1.5 py-0.5 transition-colors ${
+                        copyFeedback?.messageId === m.id && copyFeedback.status === 'error'
+                          ? 'border-rose-500/40 text-rose-300'
+                          : 'border-slate-700 text-slate-400 hover:border-cyan-400/40 hover:text-cyan-200'
+                      }`}
+                    >
+                      {copyFeedback?.messageId === m.id && copyFeedback.status === 'copied'
+                        ? <Check className="h-3 w-3" />
+                        : <Copy className="h-3 w-3" />}
+                      {copyFeedback?.messageId === m.id
+                        ? copyFeedback.status === 'copied' ? '已複製' : '複製失敗'
+                        : '複製'}
+                    </button>
                   </div>
-                )}
+                </div>
               </div>
             ))}
           </div>
+
+          {fallbackOffer && fallbackOffer.candidates.length > 0 && (
+            <div className="mb-2 rounded-lg border border-amber-500/45 bg-amber-950/35 p-2.5 text-xs">
+              <div className="mb-1.5 font-semibold text-amber-200">
+                模型回應失敗（不會自動切換），要唔要改用其他模型重試？
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {fallbackOffer.candidates.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={async () => {
+                      const promptToRetry = fallbackOffer.prompt;
+                      setFallbackOffer(null);
+                      const r = await jarvisFetch('/api/jarvis/models/load', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ model_id: c.id }),
+                      });
+                      if (r.ok) {
+                        await refreshState();
+                        void sendPrompt(promptToRetry);
+                      }
+                    }}
+                    className="rounded border border-cyan-500/45 bg-cyan-500/15 px-2 py-1 text-[11px] font-medium text-cyan-200 hover:bg-cyan-500/25"
+                  >
+                    改用 {c.name}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setFallbackOffer(null)}
+                  className="rounded border border-slate-700 px-2 py-1 text-[11px] text-slate-400 hover:text-slate-200"
+                >
+                  取消
+                </button>
+              </div>
+            </div>
+          )}
 
           <form
             onSubmit={(e) => {
@@ -1330,16 +1158,29 @@ export function JarvisWorkspacePage() {
               type="text"
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
+              disabled={sending}
               placeholder="輸入廣東話指令或問題..."
               className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100 outline-none focus:border-cyan-500"
             />
-            <button
-              type="submit"
-              disabled={sending || !inputText.trim()}
-              className="rounded-lg bg-cyan-500 p-2 text-slate-950 hover:bg-cyan-400 disabled:opacity-40"
-            >
-              <Send className="h-4 w-4" />
-            </button>
+            {sending ? (
+              <button
+                type="button"
+                onClick={stopPrompt}
+                aria-label="停止 AI 回覆"
+                title="停止 AI 回覆"
+                className="rounded-lg border border-rose-400/60 bg-rose-600 p-2 text-white hover:bg-rose-500"
+              >
+                <Square className="h-4 w-4 fill-current" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!inputText.trim()}
+                className="rounded-lg bg-cyan-500 p-2 text-slate-950 hover:bg-cyan-400 disabled:opacity-40"
+              >
+                <Send className="h-4 w-4" />
+              </button>
+            )}
           </form>
         </aside>
       </div>
@@ -1375,7 +1216,7 @@ export function JarvisWorkspacePage() {
           setSelectedMicLabel(label);
           localStorage.setItem('jarvis_mic_id', id);
           localStorage.setItem('jarvis_mic_label', label);
-          void fetch('/api/jarvis/preferences', {
+          void jarvisFetch('/api/jarvis/preferences', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ selected_mic_id: id, selected_mic_label: label }),
@@ -1387,7 +1228,7 @@ export function JarvisWorkspacePage() {
           const next = !ttsAutoPlay;
           setTtsAutoPlay(next);
           localStorage.setItem('jarvis_tts_autoplay', String(next));
-          void fetch('/api/jarvis/preferences', {
+          void jarvisFetch('/api/jarvis/preferences', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ tts_auto_play: next }),
@@ -1397,7 +1238,7 @@ export function JarvisWorkspacePage() {
           const next = !ttsMuted;
           setTtsMuted(next);
           localStorage.setItem('jarvis_tts_muted', String(next));
-          void fetch('/api/jarvis/preferences', {
+          void jarvisFetch('/api/jarvis/preferences', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ tts_muted: next }),
@@ -1407,7 +1248,7 @@ export function JarvisWorkspacePage() {
         ttsMode={ttsMode}
         onSelectTtsMode={(mode) => {
           setTtsMode(mode);
-          void fetch('/api/jarvis/preferences', {
+          void jarvisFetch('/api/jarvis/preferences', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ tts_mode: mode }),
@@ -1418,7 +1259,7 @@ export function JarvisWorkspacePage() {
         ttsSapiVoice={ttsSapiVoice}
         onSelectEdgeVoice={(voice) => {
           setTtsEdgeVoice(voice);
-          void fetch('/api/jarvis/preferences', {
+          void jarvisFetch('/api/jarvis/preferences', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ tts_edge_voice: voice }),
@@ -1426,7 +1267,7 @@ export function JarvisWorkspacePage() {
         }}
         onSelectGeminiVoice={(voice) => {
           setTtsGeminiVoice(voice);
-          void fetch('/api/jarvis/preferences', {
+          void jarvisFetch('/api/jarvis/preferences', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ tts_gemini_voice: voice }),
@@ -1434,7 +1275,7 @@ export function JarvisWorkspacePage() {
         }}
         onSelectSapiVoice={(voice) => {
           setTtsSapiVoice(voice);
-          void fetch('/api/jarvis/preferences', {
+          void jarvisFetch('/api/jarvis/preferences', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ tts_sapi_voice: voice }),
@@ -1445,7 +1286,7 @@ export function JarvisWorkspacePage() {
         onToggleWebSearch={() => {
           const next = !webSearchEnabled;
           setWebSearchEnabled(next);
-          void fetch('/api/jarvis/preferences', {
+          void jarvisFetch('/api/jarvis/preferences', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ web_search_enabled: next }),
@@ -1454,7 +1295,7 @@ export function JarvisWorkspacePage() {
         folderRules={folderRules}
         onSaveFolderRules={(rules) => {
           setFolderRules(rules);
-          void fetch('/api/jarvis/folder-permissions', {
+          void jarvisFetch('/api/jarvis/folder-permissions', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ rules }),
@@ -1463,7 +1304,7 @@ export function JarvisWorkspacePage() {
         cloudProviders={cloudProviders}
         activeModelId={activeModelId}
         onSetDefaultCloudProvider={async (id) => {
-          const r = await fetch('/api/jarvis/models/load', {
+          const r = await jarvisFetch('/api/jarvis/models/load', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ model_id: id }),
@@ -1474,7 +1315,7 @@ export function JarvisWorkspacePage() {
           }
         }}
         onSaveCloudProvider={async (id, patch) => {
-          const r = await fetch('/api/jarvis/cloud-providers', {
+          const r = await jarvisFetch('/api/jarvis/cloud-providers', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ id, ...patch }),
@@ -1492,7 +1333,7 @@ export function JarvisWorkspacePage() {
           const next = !continuousMode;
           setContinuousMode(next);
           localStorage.setItem('jarvis_continuous', String(next));
-          void fetch('/api/jarvis/preferences', {
+          void jarvisFetch('/api/jarvis/preferences', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ continuous_mode: next }),
@@ -1503,7 +1344,7 @@ export function JarvisWorkspacePage() {
           const next = !bargeIn;
           setBargeIn(next);
           localStorage.setItem('jarvis_barge_in', String(next));
-          void fetch('/api/jarvis/preferences', {
+          void jarvisFetch('/api/jarvis/preferences', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ barge_in: next }),
@@ -1513,7 +1354,7 @@ export function JarvisWorkspacePage() {
         onChangeVadSensitivity={(v) => {
           setVadSensitivity(v);
           localStorage.setItem('jarvis_vad_sens', String(v));
-          void fetch('/api/jarvis/preferences', {
+          void jarvisFetch('/api/jarvis/preferences', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ vad_sensitivity: v }),
@@ -1523,6 +1364,16 @@ export function JarvisWorkspacePage() {
         onPrivacyChanged={(m) => setPrivacyMode(m)}
         wakeWordEnabled={wakeWordEnabled}
         onToggleWakeWord={toggleWakeWord}
+        kwsStrictMode={kwsStrictMode}
+        onToggleKwsStrictMode={() => {
+          const next = !kwsStrictMode;
+          setKwsStrictMode(next);
+          void jarvisFetch('/api/jarvis/preferences', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ kws_strict_mode: next }),
+          });
+        }}
       />
 
       <PlanPreviewModal
@@ -1532,7 +1383,7 @@ export function JarvisWorkspacePage() {
           const pid = planPreview.plan_id;
           setPlanPreview(null);
           setPlannedText('執行多步驟操作中...');
-          const r = await fetch(`/api/jarvis/plans/${encodeURIComponent(pid)}/approve`, {
+          const r = await jarvisFetch(`/api/jarvis/plans/${encodeURIComponent(pid)}/approve`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ step_ids: stepIds }),
@@ -1553,7 +1404,7 @@ export function JarvisWorkspacePage() {
           if (!planPreview) return;
           const pid = planPreview.plan_id;
           setPlanPreview(null);
-          await fetch(`/api/jarvis/plans/${encodeURIComponent(pid)}/cancel`, { method: 'POST' });
+          await jarvisFetch(`/api/jarvis/plans/${encodeURIComponent(pid)}/cancel`, { method: 'POST' });
           setDoneText('已取消多步驟操作');
         }}
       />

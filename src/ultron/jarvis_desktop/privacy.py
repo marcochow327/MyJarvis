@@ -136,3 +136,11 @@ def read_cloud_log(limit: int = 100) -> list[dict[str, Any]]:
         except ValueError:
             continue
     return list(reversed(items[-limit:]))
+
+
+def clear_cloud_log() -> int:
+    if not CLOUD_LOG_PATH.is_file():
+        return 0
+    cnt = sum(1 for ln in CLOUD_LOG_PATH.read_text(encoding="utf-8", errors="ignore").splitlines() if ln.strip())
+    CLOUD_LOG_PATH.unlink()
+    return cnt

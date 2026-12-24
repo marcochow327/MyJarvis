@@ -7,25 +7,27 @@ import atexit
 import json
 import os
 import subprocess
+import subprocess
 import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
-from ultron.jarvis_desktop import auto_route
-from ultron.jarvis_desktop.cloud_models import list_cloud_providers, save_cloud_provider
+from ultron.jarvis_desktop import auto_route, perf_tracker, retention
+from ultron.jarvis_desktop.cloud_models import list_cloud_providers, migrate_keys_to_dpapi, save_cloud_provider
 from ultron.jarvis_desktop.command_router import CommandRouter
 from ultron.jarvis_desktop.config import load_config, load_state, save_state
+from ultron.jarvis_desktop.dev_workspace import read_git_workspace
 from ultron.jarvis_desktop.file_access import list_folder_rules, save_folder_rules
 from ultron.jarvis_desktop.hotkeys import GlobalHotkeys
 from ultron.jarvis_desktop.hide_me import hide_me_status, open_hide_me, set_hide_me_preferences
 from ultron.jarvis_desktop.memory_store import MemoryStore
 from ultron.jarvis_desktop.model_manager import ModelManager
 from ultron.jarvis_desktop.outcomes import OutcomeManager
-from ultron.jarvis_desktop.privacy import get_privacy_mode, read_cloud_log, set_privacy_mode
+from ultron.jarvis_desktop.privacy import clear_cloud_log, get_privacy_mode, read_cloud_log, set_privacy_mode
 from ultron.jarvis_desktop.proton_vpn import open_proton_vpn, proton_vpn_status
 from ultron.jarvis_desktop.routines import (
     RoutineScheduler,
@@ -36,11 +38,12 @@ from ultron.jarvis_desktop.routines import (
     save_routine,
     save_watch,
 )
+from ultron.jarvis_desktop.security import SESSION_TOKEN, verify_local_request
 from ultron.jarvis_desktop.stt_sensevoice import SenseVoiceSTT
 from ultron.jarvis_desktop.telemetry_hub import TelemetryHub
 from ultron.jarvis_desktop.tts_cosyvoice import CosyVoiceTTSAdapter
 from ultron.jarvis_desktop.visual_extractor import extract_visual_and_clean_reply
-from ultron.jarvis_desktop.wake_word import DEFAULT_WAKE_WORD, match_wake_word
+from ultron.jarvis_desktop.wake_word import DEFAULT_WAKE_WORD, WakeWordPreFilter, check_audio_gate, match_wake_word
 from ultron.jarvis_desktop.web_bridge import WebBridgeManager
 from ultron.jarvis_desktop.web_search_service import (
     fetch_live_weather,
@@ -51,11 +54,16 @@ from ultron.jarvis_desktop.web_search_service import (
     search_web_detailed,
 )
 
-router = APIRouter(prefix="/api/jarvis", tags=["jarvis-desktop"])
+router = APIRouter(
+    prefix="/api/jarvis",
+    tags=["jarvis-desktop"],
+    dependencies=[Depends(verify_local_request)],
+)
 
 _CFG = load_config()
 _MODELS = ModelManager(_CFG)
 _STT = SenseVoiceSTT(_CFG)
+_KWS = WakeWordPreFilter(_CFG)
 _TTS = CosyVoiceTTSAdapter(_CFG)
 _TELEMETRY = TelemetryHub(_CFG)
 _MEMORY = MemoryStore()
@@ -139,6 +147,11 @@ def _ensure_background_tasks() -> None:
     if _HOTKEYS is None:
         _HOTKEYS = GlobalHotkeys(_CFG, _on_hotkey)
         _HOTKEYS.start()
+        try:
+            migrate_keys_to_dpapi()
+            retention.prune_all(_MEMORY, _OUTCOMES, _CFG)
+        except Exception:
+            pass
 
 
 class ModelIdReq(BaseModel):
@@ -185,6 +198,7 @@ class PreferencesReq(BaseModel):
     barge_in: bool | None = None
     vad_sensitivity: float | None = None
     wake_word_enabled: bool | None = None
+    kws_strict_mode: bool | None = None
     vpn_enabled: bool | None = None
     vpn_region: str | None = None
 
@@ -524,10 +538,13 @@ def cancel_download(req: ModelIdReq) -> dict[str, Any]:
 
 
 @router.post("/stt/transcribe")
-async def transcribe_audio(file: UploadFile = File(...)) -> dict[str, Any]:
+async def transcribe_audio(file: UploadFile = File(...), partial: bool = False) -> dict[str, Any]:
+    t0 = time.monotonic()
     try:
         wav_bytes = await file.read()
-        res = _STT.transcribe_wav_bytes(wav_bytes)
+        res = await asyncio.to_thread(_STT.transcribe_wav_bytes, wav_bytes)
+        if not partial:
+            perf_tracker.record("stt", round((time.monotonic() - t0) * 1000), model="SenseVoiceSmall")
         return {"ok": True, **res}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"SenseVoice 聽寫失敗：{exc}") from exc
@@ -535,12 +552,36 @@ async def transcribe_audio(file: UploadFile = File(...)) -> dict[str, Any]:
 
 @router.post("/wake/check")
 async def check_wake_word(file: UploadFile = File(...)) -> dict[str, Any]:
+    import io
+    import soundfile as sf
+
     wav_bytes = await file.read()
     wake_word = str(_CFG.get("stt", {}).get("wake_word", DEFAULT_WAKE_WORD))
     if not wav_bytes or len(wav_bytes) < 200:
-        return {"ok": True, "matched": False, "command": "", "text": "", "matched_token": "", "wake_word": wake_word}
+        return {"ok": True, "matched": False, "command": "", "text": "", "matched_token": "", "wake_word": wake_word, "engine": "gate"}
     try:
-        res = await asyncio.to_thread(_STT.transcribe_wav_bytes, wav_bytes)
+        samples, sr = await asyncio.to_thread(lambda: sf.read(io.BytesIO(wav_bytes), dtype="float32"))
+        gate_ok, dur_s = check_audio_gate(samples, sr)
+        if not gate_ok:
+            return {"ok": True, "matched": False, "command": "", "text": "", "matched_token": "", "wake_word": wake_word, "engine": "gate"}
+
+        st = load_state(_CFG)
+        kws_strict = bool(st.get("kws_strict_mode", _CFG.get("stt", {}).get("kws_strict_mode", False)))
+        if _KWS.status().get("ready"):
+            kws_hit = await asyncio.to_thread(_KWS.spot_jarvis, samples, sr)
+            if kws_hit and dur_s <= 1.4:
+                _COMMANDS._record({  # noqa: SLF001
+                    "kind": "whitelist",
+                    "title": f"本機喚醒詞 ({wake_word})",
+                    "status": "done",
+                    "detail": f"KWS 命中「{kws_hit}」",
+                })
+                _broadcast("actions", _COMMANDS.list_log())
+                return {"ok": True, "text": kws_hit, "wake_word": wake_word, "matched": True, "command": "", "matched_token": kws_hit, "engine": "kws"}
+            if not kws_hit and kws_strict:
+                return {"ok": True, "matched": False, "command": "", "text": "", "matched_token": "", "wake_word": wake_word, "engine": "kws"}
+
+        res = await asyncio.to_thread(_STT.transcribe_samples, samples, sr)
         text = (res.get("text") or "").strip()
         m = match_wake_word(text, wake_word)
         if m["matched"]:
@@ -558,6 +599,7 @@ async def check_wake_word(file: UploadFile = File(...)) -> dict[str, Any]:
 
 @router.post("/tts/speak")
 def speak_cantonese(req: TTSReq) -> Response:
+    t0 = time.monotonic()
     audio_bytes, media_type, st = _TTS.synthesize(req.text)
     if audio_bytes is None:
         return Response(
@@ -565,6 +607,8 @@ def speak_cantonese(req: TTSReq) -> Response:
             status_code=503,
             media_type="application/json; charset=utf-8",
         )
+    vram = int(_TELEMETRY.query_gpu().get("vram_used_mib", 0) or 0)
+    perf_tracker.record("tts", round((time.monotonic() - t0) * 1000), model=str(st.get("engine", "tts")), vram_mib=vram)
     return Response(content=audio_bytes, media_type=media_type)
 
 
@@ -682,7 +726,12 @@ def confirm_action(action_id: str, req: ConfirmReq) -> dict[str, Any]:
 
 @router.get("/actions/log")
 def get_actions_log() -> dict[str, Any]:
-    return {"items": _COMMANDS.list_log()}
+    return {"items": _COMMANDS.list_log(), "storage_error": _COMMANDS.log_storage_error}
+
+
+@router.delete("/actions/log")
+def clear_actions_log() -> dict[str, Any]:
+    return {"ok": True, "deleted": _COMMANDS.clear_log()}
 
 
 @router.get("/agents")
@@ -752,6 +801,37 @@ def run_diagnostics() -> dict[str, Any]:
     return run_all_checks(_CFG, models=_MODELS, stt=_STT, tts=_TTS)
 
 
+@router.get("/integrations/mcp")
+def get_mcp_tools(request: Request) -> dict[str, Any]:
+    manager = getattr(request.app.state, "agent_manager", None)
+    discover = getattr(manager, "get_managed_agent_mcp_tools", None)
+    if not callable(discover):
+        return {"available": False, "tools": [], "detail": "目前桌面執行環境未載入 MCP 管理器。"}
+    try:
+        tools, _clients = discover()
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"MCP 工具探索失敗：{exc}") from exc
+    return {
+        "available": True,
+        "tools": [
+            {
+                "name": str(getattr(getattr(tool, "spec", None), "name", "")),
+                "description": str(getattr(getattr(tool, "spec", None), "description", "")),
+            }
+            for tool in tools
+            if getattr(getattr(tool, "spec", None), "name", None)
+        ],
+    }
+
+
+@router.get("/workspace/git")
+def get_git_workspace() -> dict[str, Any]:
+    try:
+        return read_git_workspace()
+    except (RuntimeError, subprocess.TimeoutExpired) as exc:
+        raise HTTPException(status_code=503, detail=f"Git 工作區讀取失敗：{exc}") from exc
+
+
 @router.get("/events")
 async def sse_events(request: Request) -> StreamingResponse:
     _ensure_background_tasks()
@@ -761,6 +841,8 @@ async def sse_events(request: Request) -> StreamingResponse:
     async def gen():
         last_tts = _TTS.status()
         last_wb = _WEB_BRIDGE.status()
+        static_index = Path(__file__).resolve().parent.parent / "server" / "static" / "index.html"
+        last_ui_mtime = static_index.stat().st_mtime_ns if static_index.is_file() else 0
         try:
             metrics = await _collect_metrics()
             yield f"event: metrics\ndata: {json.dumps(metrics, ensure_ascii=False)}\n\n"
@@ -786,6 +868,10 @@ async def sse_events(request: Request) -> StreamingResponse:
                     if cur_wb != last_wb:
                         last_wb = cur_wb
                         yield f"event: web_bridge\ndata: {json.dumps(cur_wb, ensure_ascii=False)}\n\n"
+                    cur_ui_mtime = static_index.stat().st_mtime_ns if static_index.is_file() else 0
+                    if cur_ui_mtime and last_ui_mtime and cur_ui_mtime != last_ui_mtime:
+                        last_ui_mtime = cur_ui_mtime
+                        yield f"event: ui_updated\ndata: {json.dumps({'version': cur_ui_mtime})}\n\n"
                     next_status = time.monotonic() + 2.0
                 try:
                     timeout = max(0.0, min(next_metrics, next_status) - time.monotonic())
@@ -991,4 +1077,210 @@ def update_auto_route(req: AutoRouteReq) -> dict[str, Any]:
         },
         _CFG,
     )
+    return {"ok": True}
+
+
+@router.get("/session")
+def get_session_token() -> dict[str, Any]:
+    return {"ok": True, "token": SESSION_TOKEN}
+
+
+@router.get("/models/fallbacks")
+def get_fallback_models(exclude_id: str = "") -> dict[str, Any]:
+    wb = _WEB_BRIDGE.status()
+    return {
+        "candidates": _MODELS.list_fallback_candidates(
+            exclude_id=exclude_id or None,
+            web_bridge_status=wb,
+            privacy_mode=get_privacy_mode(_CFG),
+        )
+    }
+
+
+@router.post("/chat/stream")
+async def chat_stream(req: ChatReq) -> StreamingResponse:
+    _ensure_background_tasks()
+    text = (req.text or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="請輸入或講出指令")
+
+    def _sse(ev: str, data: Any) -> str:
+        return f"event: {ev}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+    async def gen():
+        t0 = time.monotonic()
+        models_info = _MODELS.list_models(_WEB_BRIDGE.status())
+        routed = _COMMANDS.route(text, models_info["models"])
+        _broadcast("actions", _COMMANDS.list_log())
+
+        if routed["kind"] == "confirm_required":
+            yield _sse("complete", {
+                "kind": "confirm_required",
+                "pending_action": routed["pending_action"],
+                "tts": _TTS.status(),
+                "elapsed_ms": round((time.monotonic() - t0) * 1000),
+            })
+            return
+
+        if routed["kind"] == "plan_preview":
+            yield _sse("complete", {
+                "kind": "plan_preview",
+                "plan": routed["plan"],
+                "tts": _TTS.status(),
+                "elapsed_ms": round((time.monotonic() - t0) * 1000),
+            })
+            return
+
+        if routed["kind"] == "whitelist":
+            yield _sse("complete", {
+                "kind": "whitelist",
+                "reply": routed["reply"],
+                "ui_event": routed.get("ui_event"),
+                "tts": _TTS.status(),
+                "elapsed_ms": round((time.monotonic() - t0) * 1000),
+            })
+            return
+
+        st = load_state(_CFG)
+        privacy_mode = get_privacy_mode(_CFG)
+        override_id, route_reason = auto_route.pick_model(text, models_info, st, privacy_mode)
+        eff_model = (
+            next((m for m in models_info["models"] if m["id"] == override_id), None)
+            if override_id
+            else models_info.get("active_model")
+        )
+        active_source = (eff_model or {}).get("source", "")
+        user_content = text
+        web_search_on = st.get("web_search_enabled", True)
+        live_visual: dict[str, Any] | None = None
+        if web_search_on and active_source != "web_bridge":
+            if is_weather_query(text):
+                try:
+                    w_ctx, w_vis = fetch_live_weather(text)
+                    if w_ctx:
+                        user_content = f"{w_ctx}\n\n使用者問題：{text}"
+                        live_visual = w_vis
+                except Exception:
+                    pass
+            elif needs_web_search(text):
+                try:
+                    hits = search_web_detailed(text, max_results=5, fetch_top_pages=2)
+                    ctx = format_search_context(hits)
+                    if ctx:
+                        user_content = f"{ctx}\n\n使用者問題：{text}"
+                except Exception:
+                    pass
+
+        messages = [*req.history[-10:], {"role": "user", "content": user_content}]
+        full_reply = ""
+        sent_buf = ""
+        ttft_ms: int | None = None
+        meta: dict[str, Any] = {}
+        try:
+            async for item in _MODELS.stream_chat_completion(
+                messages,
+                web_bridge=_WEB_BRIDGE,
+                override_model_id=override_id,
+                memory_block=_MEMORY.prompt_block(),
+            ):
+                if item.get("type") == "delta":
+                    delta = str(item.get("text", ""))
+                    if not delta:
+                        continue
+                    if ttft_ms is None:
+                        ttft_ms = round((time.monotonic() - t0) * 1000)
+                    full_reply += delta
+                    sent_buf += delta
+                    yield _sse("delta", {"delta": delta})
+                    while True:
+                        idx = -1
+                        for sep in ("。", "！", "？", "!", "?", "\n"):
+                            pos = sent_buf.find(sep)
+                            if pos >= 0 and (idx < 0 or pos < idx):
+                                idx = pos
+                        if idx < 0:
+                            break
+                        piece = sent_buf[: idx + 1].strip()
+                        sent_buf = sent_buf[idx + 1 :]
+                        if len(piece) >= 6:
+                            yield _sse("sentence", {"sentence": piece})
+                elif item.get("type") == "meta":
+                    meta = item
+
+            if sent_buf.strip():
+                yield _sse("sentence", {"sentence": sent_buf.strip()})
+
+            parsed = extract_visual_and_clean_reply(
+                reply=full_reply,
+                raw_text=str(meta.get("raw_text", "")),
+                dom_visuals=meta.get("dom_visuals") or [],
+                user_query=text,
+            )
+            final_visual = parsed["visual"] or live_visual
+            model_name = meta.get("model_name") or (eff_model or {}).get("name", "local")
+            elapsed_ms = round((time.monotonic() - t0) * 1000)
+            vram = int(_TELEMETRY.query_gpu().get("vram_used_mib", 0) or 0)
+            perf_tracker.record("llm", elapsed_ms, ttft_ms=ttft_ms, model=str(model_name), vram_mib=vram)
+            yield _sse("complete", {
+                "kind": "chat",
+                "reply": parsed["reply"],
+                "spoken_text": parsed["spoken_text"],
+                "visual": final_visual,
+                "model": model_name,
+                "route_reason": route_reason,
+                "tts": _TTS.status(),
+                "elapsed_ms": elapsed_ms,
+                "ttft_ms": ttft_ms,
+            })
+        except Exception as exc:
+            exclude = (eff_model or {}).get("id")
+            cands = _MODELS.list_fallback_candidates(
+                exclude_id=exclude,
+                web_bridge_status=_WEB_BRIDGE.status(),
+                privacy_mode=privacy_mode,
+            )
+            yield _sse("error", {"detail": str(exc), "fallback_candidates": cands})
+
+    return StreamingResponse(gen(), media_type="text/event-stream")
+
+
+class RetentionReq(BaseModel):
+    days: int
+
+
+@router.get("/retention")
+def get_retention() -> dict[str, Any]:
+    return {"retention_days": retention.get_retention_days(_CFG)}
+
+
+@router.post("/retention")
+def update_retention(req: RetentionReq) -> dict[str, Any]:
+    days = retention.set_retention_days(req.days, _CFG)
+    pruned = retention.prune_all(_MEMORY, _OUTCOMES, _CFG)
+    return {"ok": True, "retention_days": days, **pruned}
+
+
+@router.delete("/memory")
+def clear_all_memories() -> dict[str, Any]:
+    return {"ok": True, "deleted": _MEMORY.clear_all()}
+
+
+@router.delete("/privacy/log")
+def clear_privacy_cloud_log() -> dict[str, Any]:
+    return {"ok": True, "deleted": clear_cloud_log()}
+
+
+@router.delete("/plans")
+def clear_all_plans() -> dict[str, Any]:
+    return {"ok": True, "deleted": _OUTCOMES.clear_all()}
+
+
+@router.get("/perf")
+def get_perf_summary() -> dict[str, Any]:
+    return perf_tracker.summary(60)
+
+
+@router.delete("/perf")
+def clear_perf_summary() -> dict[str, Any]:
+    perf_tracker.clear()
     return {"ok": True}

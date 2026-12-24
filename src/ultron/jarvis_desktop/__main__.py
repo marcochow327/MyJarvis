@@ -178,6 +178,13 @@ def main() -> int:
     install_console_close_handler(_cleanup_on_exit)
     start_parent_death_watcher(_cleanup_on_exit)
 
+    tray_exe = PROJECT_ROOT / "scripts" / "launcher" / "JarvisTray.exe"
+    if tray_exe.is_file() and not args.no_browser:
+        try:
+            subprocess.Popen([str(tray_exe)], cwd=str(PROJECT_ROOT))
+        except Exception:
+            pass
+
     # 僅於使用者明確選擇 CosyVoice2 時於背景預熱，避免佔用 ~3GB 顯存
     if _TTS.get_mode() == "cosyvoice":
         threading.Thread(

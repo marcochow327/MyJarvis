@@ -11,7 +11,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build && npm run build:exe",
+    "build": "tsc -b && vite build --bypass-lock && npm run build:exe",
     "build:exe": "powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/build_exe.ps1",
     "build:tauri": "tsc -b && vite build --outDir dist",
     "preview": "vite preview",

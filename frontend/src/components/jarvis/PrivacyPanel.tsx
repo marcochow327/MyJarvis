@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Keyboard, ShieldCheck } from 'lucide-react';
+import { Keyboard, ShieldCheck, Trash2 } from 'lucide-react';
+import { jarvisFetch } from './apiClient';
 import type { CloudCallLogItem, PrivacyMode } from './types';
 
 const MODES: { id: PrivacyMode; title: string; desc: string; badge: string }[] = [
@@ -27,10 +28,15 @@ export function PrivacyPanel({ onModeChanged }: { onModeChanged?: (m: PrivacyMod
   const [mode, setMode] = useState<PrivacyMode>('guarded');
   const [log, setLog] = useState<CloudCallLogItem[]>([]);
   const [hotkeys, setHotkeys] = useState<Record<string, { combo: string; ok: boolean; error: string }>>({});
+  const [retentionDays, setRetentionDays] = useState<number>(90);
 
   const load = async () => {
     try {
-      const [pr, hk] = await Promise.all([fetch('/api/jarvis/privacy'), fetch('/api/jarvis/hotkeys')]);
+      const [pr, hk, rt] = await Promise.all([
+        jarvisFetch('/api/jarvis/privacy'),
+        jarvisFetch('/api/jarvis/hotkeys'),
+        jarvisFetch('/api/jarvis/retention'),
+      ]);
       if (pr.ok) {
         const d = await pr.json();
         setMode(d.mode || 'guarded');
@@ -38,6 +44,10 @@ export function PrivacyPanel({ onModeChanged }: { onModeChanged?: (m: PrivacyMod
       }
       if (hk.ok) {
         setHotkeys(await hk.json());
+      }
+      if (rt.ok) {
+        const rd = await rt.json();
+        if (typeof rd.retention_days === 'number') setRetentionDays(rd.retention_days);
       }
     } catch {
       // ignore
@@ -50,7 +60,7 @@ export function PrivacyPanel({ onModeChanged }: { onModeChanged?: (m: PrivacyMod
 
   const selectMode = async (m: PrivacyMode) => {
     setMode(m);
-    const r = await fetch('/api/jarvis/privacy', {
+    const r = await jarvisFetch('/api/jarvis/privacy', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mode: m }),
@@ -108,6 +118,53 @@ export function PrivacyPanel({ onModeChanged }: { onModeChanged?: (m: PrivacyMod
               </div>
             </div>
           ))}
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+        <div className="mb-2 flex items-center justify-between">
+          <div className="text-sm font-semibold text-cyan-200">本機資料保留期限與一鍵清除</div>
+          <select
+            value={retentionDays}
+            onChange={async (e) => {
+              const days = Number(e.target.value);
+              setRetentionDays(days);
+              await jarvisFetch('/api/jarvis/retention', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ days }),
+              });
+            }}
+            className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-cyan-200"
+          >
+            <option value={30}>保留 30 天</option>
+            <option value={90}>保留 90 天（預設）</option>
+            <option value={180}>保留 180 天</option>
+            <option value={0}>永不自動清除</option>
+          </select>
+        </div>
+        <div className="flex flex-wrap gap-2 text-xs">
+          <button
+            type="button"
+            onClick={async () => {
+              if (!window.confirm('確定清除所有雲端呼叫紀錄？')) return;
+              await jarvisFetch('/api/jarvis/privacy/log', { method: 'DELETE' });
+              await load();
+            }}
+            className="inline-flex items-center gap-1 rounded border border-rose-500/40 px-2.5 py-1 text-rose-300 hover:bg-rose-950/40"
+          >
+            <Trash2 className="h-3.5 w-3.5" /> 一鍵清除雲端紀錄
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              if (!window.confirm('確定清除所有多步驟操作日誌？')) return;
+              await jarvisFetch('/api/jarvis/plans', { method: 'DELETE' });
+            }}
+            className="inline-flex items-center gap-1 rounded border border-rose-500/40 px-2.5 py-1 text-rose-300 hover:bg-rose-950/40"
+          >
+            <Trash2 className="h-3.5 w-3.5" /> 一鍵清除操作日誌
+          </button>
         </div>
       </div>
 

@@ -1,4 +1,4 @@
-export type WorkspaceId = '3d' | 'holo' | 'agents' | 'models' | 'logs';
+export type WorkspaceId = 'holo' | 'agents' | 'models' | 'logs' | 'ecosystem';
 export type JarvisVisualState = 'idle' | 'listening' | 'thinking' | 'answering' | 'error';
 
 export interface LocalModelItem {

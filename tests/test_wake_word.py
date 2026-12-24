@@ -20,3 +20,16 @@ def test_match_alternate_cantonese_wake_alias():
     assert result["matched"] is True
     assert result["matched_token"] == "開麥"
     assert result["command"] == "今晚要開燈"
+
+
+def test_match_new_cantonese_wake_aliases():
+    for alias in ("啟動", "我想問"):
+        result = match_wake_word(f"{alias} 今日天氣點樣")
+        assert result["matched"] is True
+        assert result["matched_token"] == alias
+        assert result["command"] == "今日天氣點樣"
+
+
+def test_open_mic_is_not_a_wake_alias():
+    for phrase in ("開mic", "開 mic", "開MIC"):
+        assert match_wake_word(phrase)["matched"] is False

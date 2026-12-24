@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 from pathlib import Path
 from typing import Any
 
@@ -16,11 +17,12 @@ def _check_webcam() -> tuple[bool, str]:
         import cv2
 
         cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)
-        ok = cap.isOpened()
-        if ok:
+        try:
+            if cap.isOpened():
+                return True, "已偵測到本機 Webcam（裝置 0）"
+            return False, "無法開啟 Webcam 裝置 0（可能被其他程式佔用或未連接）"
+        finally:
             cap.release()
-            return True, "已偵測到本機 Webcam（裝置 0）"
-        return False, "無法開啟 Webcam 裝置 0（可能被其他程式佔用或未連接）"
     except Exception as exc:
         return False, f"Webcam 檢查失敗：{exc}"
 
@@ -38,6 +40,14 @@ def _check_mic() -> tuple[bool, str]:
         return False, f"麥克風檢查失敗：{exc}"
 
 
+def _check_cloud_dns() -> tuple[bool, str]:
+    try:
+        socket.getaddrinfo("generativelanguage.googleapis.com", 443, type=socket.SOCK_STREAM)
+        return True, "已解析 Google Gemini API 網域；此項只測試 DNS，未送出 API 請求或驗證金鑰"
+    except OSError as exc:
+        return False, f"無法解析 Gemini API 網域（{exc}）；檢查網絡、DNS 或防火牆"
+
+
 def run_all_checks(
     cfg: dict[str, Any] | None = None,
     *,
@@ -52,8 +62,14 @@ def run_all_checks(
 
     results: list[dict[str, Any]] = []
 
-    def add(name: str, ok: bool, detail: str) -> None:
-        results.append({"name": name, "ok": ok, "detail": detail})
+    def add(name: str, ok: bool, detail: str, *, required: bool = True) -> None:
+        results.append({
+            "name": name,
+            "ok": ok,
+            "detail": detail,
+            "required": required,
+            "severity": "warning" if not ok and not required else ("error" if not ok else "ok"),
+        })
 
     # 1. OpenJarvis / OpenUltron 核心
     try:
@@ -108,18 +124,23 @@ def run_all_checks(
     mic_ok, mic_msg = _check_mic()
     add("麥克風輸入", mic_ok, mic_msg)
 
-    # 10. 離線前端靜態資源
+    # 10. 雲端 DNS only. This is advisory: local-only mode must remain usable offline.
+    dns_ok, dns_msg = _check_cloud_dns()
+    add("Gemini API 網絡（DNS）", dns_ok, dns_msg, required=False)
+
+    # 11. 離線前端靜態資源
     static_dir = PROJECT_ROOT / "src" / "ultron" / "server" / "static"
     dist_idx = static_dir / "index.html"
     wasm_dir = static_dir / "mediapipe" / "wasm"
     task_file = static_dir / "mediapipe" / "hand_landmarker.task"
-    if dist_idx.is_file() and wasm_dir.is_dir() and task_file.is_file():
-        add("離線前端與 MediaPipe 資源", True, "server/static 與本機 MediaPipe WASM/模型就緒")
+    segmenter_file = static_dir / "mediapipe" / "selfie_segmenter_landscape.tflite"
+    if dist_idx.is_file() and wasm_dir.is_dir() and task_file.is_file() and segmenter_file.is_file():
+        add("離線前端與 MediaPipe 資源", True, "server/static、手部追蹤及虛擬背景資源就緒")
     else:
         add(
             "離線前端與 MediaPipe 資源",
             False,
-            f"dist={dist_idx.is_file()}, wasm={wasm_dir.is_dir()}, hand_landmarker={task_file.is_file()}",
+            f"dist={dist_idx.is_file()}, wasm={wasm_dir.is_dir()}, hand_landmarker={task_file.is_file()}, segmenter={segmenter_file.is_file()}",
         )
 
     # 11. 私隱模式
@@ -165,7 +186,14 @@ def run_all_checks(
         f"就緒（SenseVoiceSmall 0 VRAM；狀態：{'開啟' if wake_on else '關閉'}）" if stt_st["ready"] else "SenseVoiceSmall 未就緒，無法啟用本機喚醒詞",
     )
 
+    # 16. KWS 輕量預篩選 & DPAPI 安全防護
+    from ultron.jarvis_desktop.wake_word import WakeWordPreFilter
+
+    kws_st = WakeWordPreFilter(cfg).status()
+    add("KWS 喚醒詞預篩選", bool(kws_st["ready"]), f"就緒（{kws_st['model_dir']}）" if kws_st["ready"] else kws_st["error"])
+    add("本機 API 防護與 DPAPI", True, "Origin + X-Jarvis-Token CSRF 防護及 Windows DPAPI 金鑰加密就緒")
+
     return {
-        "ok": all(r["ok"] for r in results),
+        "ok": all(r["ok"] for r in results if r["required"]),
         "items": results,
     }

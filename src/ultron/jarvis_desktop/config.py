@@ -77,22 +77,35 @@ def get_state_path(cfg: dict[str, Any] | None = None) -> Path:
     return resolve_path(raw)
 
 
+import threading
+
+_STATE_LOCK = threading.Lock()
+
+
 def load_state(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     path = get_state_path(cfg)
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    with _STATE_LOCK:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
 
 
 def save_state(patch: dict[str, Any], cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     path = get_state_path(cfg)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    current = load_state(cfg)
-    current.update(patch)
-    path.write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8")
-    return current
+    with _STATE_LOCK:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            current = raw if isinstance(raw, dict) else {}
+        except (OSError, ValueError):
+            current = {}
+        current.update(patch)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        tmp.write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+        return current
 
 
 def apply_local_only_env(cfg: dict[str, Any] | None = None) -> None:

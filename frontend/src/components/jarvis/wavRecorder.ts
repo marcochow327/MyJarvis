@@ -82,9 +82,13 @@ export class WavRecorder {
   private chunks: Float32Array[] = [];
   private stream: MediaStream | null = null;
   private sampleRate = 16000;
+  private lastSnapshotChunkCount = 0;
+  private hadVoiceSinceSnapshot = false;
 
   async start(deviceId?: string, opts?: { autoStop?: AutoStopOptions }): Promise<MediaStream> {
     this.chunks = [];
+    this.lastSnapshotChunkCount = 0;
+    this.hadVoiceSinceSnapshot = false;
     const baseAudio: MediaTrackConstraints = {
       echoCancellation: true,
       noiseSuppression: true,
@@ -116,11 +120,12 @@ export class WavRecorder {
     this.processor.onaudioprocess = (e) => {
       const input = e.inputBuffer.getChannelData(0);
       this.chunks.push(new Float32Array(input));
-      if (!autoStop || fired) return;
-
       let sum = 0;
       for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
       const rms = Math.sqrt(sum / Math.max(1, input.length));
+      if (rms >= 0.008) this.hadVoiceSinceSnapshot = true;
+      if (!autoStop || fired) return;
+
       const now = performance.now();
       if (rms >= autoStop.threshold) {
         speechDetected = true;
@@ -140,6 +145,19 @@ export class WavRecorder {
     this.source.connect(this.processor);
     this.processor.connect(this.ctx.destination);
     return this.stream;
+  }
+
+  snapshotWav(): Blob | null {
+    if (this.chunks.length <= this.lastSnapshotChunkCount || !this.hadVoiceSinceSnapshot) {
+      return null;
+    }
+    const totalSamples = this.chunks.reduce((acc, c) => acc + c.length, 0);
+    if (totalSamples < Math.round(this.sampleRate * 0.35)) {
+      return null;
+    }
+    this.lastSnapshotChunkCount = this.chunks.length;
+    this.hadVoiceSinceSnapshot = false;
+    return encodeFloat32ToWav(this.chunks, this.sampleRate);
   }
 
   stop(): Blob {

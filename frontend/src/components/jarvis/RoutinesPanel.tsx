@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { CalendarClock, FolderSearch, Play, Plus, Save, Trash2 } from 'lucide-react';
+import { jarvisFetch } from './apiClient';
 import type { FolderWatchItem, RoutineItem } from './types';
 
 export function RoutinesPanel() {
@@ -27,7 +28,7 @@ export function RoutinesPanel() {
 
   const saveRoutine = async (item: RoutineItem) => {
     setErrMsg('');
-    const r = await fetch('/api/jarvis/routines', {
+    const r = await jarvisFetch('/api/jarvis/routines', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(item),
@@ -56,7 +57,7 @@ export function RoutinesPanel() {
 
   const runNow = async (id: string) => {
     setErrMsg('');
-    const r = await fetch(`/api/jarvis/routines/${encodeURIComponent(id)}/run`, { method: 'POST' });
+    const r = await jarvisFetch(`/api/jarvis/routines/${encodeURIComponent(id)}/run`, { method: 'POST' });
     if (!r.ok) {
       const d = await r.json().catch(() => ({}));
       setErrMsg(d.detail || '執行失敗');
@@ -64,7 +65,7 @@ export function RoutinesPanel() {
   };
 
   const removeRoutine = async (id: string) => {
-    const r = await fetch(`/api/jarvis/routines/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    const r = await jarvisFetch(`/api/jarvis/routines/${encodeURIComponent(id)}`, { method: 'DELETE' });
     if (r.ok) {
       const d = await r.json();
       setRoutines(d.routines || []);
@@ -75,7 +76,7 @@ export function RoutinesPanel() {
     const p = watchPath.trim();
     if (!p) return;
     setErrMsg('');
-    const r = await fetch('/api/jarvis/folder-watches', {
+    const r = await jarvisFetch('/api/jarvis/folder-watches', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ path: p, enabled: true }),
@@ -91,7 +92,7 @@ export function RoutinesPanel() {
   };
 
   const removeWatch = async (id: string) => {
-    const r = await fetch(`/api/jarvis/folder-watches/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    const r = await jarvisFetch(`/api/jarvis/folder-watches/${encodeURIComponent(id)}`, { method: 'DELETE' });
     if (r.ok) {
       const d = await r.json();
       setWatches(d.watches || []);

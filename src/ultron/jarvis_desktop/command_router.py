@@ -2,14 +2,23 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import subprocess
 import time
 import uuid
+import threading
 from pathlib import Path
 from typing import Any
 
+from ultron.jarvis_desktop.action_log_store import (
+    DEFAULT_ACTION_LOG_PATH,
+    append_action_log,
+    clear_action_log,
+    load_action_log,
+    sanitize_action_log_entry,
+)
 from ultron.jarvis_desktop.config import load_config, resolve_path
 from ultron.jarvis_desktop.quick_actions import match_quick_action
 
@@ -21,6 +30,27 @@ _PILOT_HINT_RE = re.compile(
     r"(pilot|幫我操作|幫我撳|幫我按|幫我開網頁|打開網頁|瀏覽器|截圖|滑鼠|點擊|輸入)",
     re.I,
 )
+_FOREIGN_TZ_RE = re.compile(
+    r"(美國|紐約|加州|洛杉磯|倫敦|英國|日本|東京|韓國|首爾|澳洲|悉尼|加拿大|歐洲|法國|巴黎|德國|新加坡|曼谷|台灣|台北|北京|上海)"
+)
+_LOCAL_TIME_RE = re.compile(
+    r"^(?:請問)?(?:而家|依家|家陣|現在|目前)?(?:香港)?(?:幾點|幾點鐘|咩時間|什麼時間|幾多點|今日幾號|今天幾號|今日星期幾|今天星期幾|今日咩日子|what time|current time).*$",
+    re.I,
+)
+_LOGGER = logging.getLogger(__name__)
+
+
+def _match_local_time_query(q: str) -> str | None:
+    if len(q) > 24 or _FOREIGN_TZ_RE.search(q) or not _LOCAL_TIME_RE.match(q):
+        return None
+    from datetime import datetime
+
+    now = datetime.now().astimezone()
+    h = now.hour
+    period = "凌晨" if h < 5 else "朝早" if h < 12 else "中午" if h == 12 else "下午" if h < 18 else "晚上"
+    h12 = h % 12 or 12
+    wday = "一二三四五六日"[now.weekday()]
+    return f"而家係{period} {h12} 點 {now.minute:02d} 分（{now.year} 年 {now.month} 月 {now.day} 日星期{wday}）。"
 
 
 class CommandRouter:
@@ -30,20 +60,46 @@ class CommandRouter:
         *,
         memory: Any = None,
         outcomes: Any = None,
+        action_log_path: str | Path = DEFAULT_ACTION_LOG_PATH,
     ) -> None:
         self._cfg = cfg or load_config()
         self._memory = memory
         self._outcomes = outcomes
         self._pending: dict[str, dict[str, Any]] = {}
-        self._log: list[dict[str, Any]] = []
+        self._action_log_path = Path(action_log_path)
+        self._log: list[dict[str, Any]] = load_action_log(self._action_log_path)
+        self._log_storage_error = ""
+        self._log_lock = threading.Lock()
 
     def list_log(self, limit: int = 50) -> list[dict[str, Any]]:
-        return list(self._log[-limit:])
+        with self._log_lock:
+            return list(self._log[-limit:])
+
+    @property
+    def log_storage_error(self) -> str:
+        with self._log_lock:
+            return self._log_storage_error
 
     def _record(self, entry: dict[str, Any]) -> None:
-        self._log.append({"ts": time.strftime("%H:%M:%S"), **entry})
-        if len(self._log) > 200:
-            self._log = self._log[-200:]
+        item = sanitize_action_log_entry({"ts": time.strftime("%Y-%m-%d %H:%M:%S"), **entry})
+        storage_error = ""
+        try:
+            append_action_log(item, self._action_log_path)
+        except OSError as exc:
+            storage_error = str(exc)
+            _LOGGER.exception("Failed to persist Jarvis action history")
+        with self._log_lock:
+            self._log_storage_error = storage_error
+            self._log.append(item)
+            if len(self._log) > 200:
+                self._log = self._log[-200:]
+
+    def clear_log(self) -> int:
+        with self._log_lock:
+            removed = clear_action_log(self._action_log_path)
+            self._log.clear()
+            self._log_storage_error = ""
+        return removed
 
     def route(self, text: str, models: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         """解析使用者指令。回傳 kind: whitelist | confirm_required | chat。"""
@@ -67,6 +123,12 @@ class CommandRouter:
             fn()
             self._record({"kind": "whitelist", "title": label, "status": "done", "detail": q})
             return {"kind": "whitelist", "reply": f"已{label}。", "ui_event": None}
+
+        # 1b2. 本機系統時間與日期即時查詢
+        time_reply = _match_local_time_query(q)
+        if time_reply is not None:
+            self._record({"kind": "whitelist", "title": "查詢本機系統時間", "status": "done", "detail": time_reply})
+            return {"kind": "whitelist", "reply": time_reply, "ui_event": None}
 
         # 1c. 跨對話長期記憶指令
         if self._memory is not None:
@@ -167,7 +229,6 @@ class CommandRouter:
 
         # 3. 白名單：切換工作區
         ws_map = {
-            "3d": ("3d", "3D 檢視區"),
             "模型": ("models", "本機模型管理"),
             "戰情": ("agents", "Agent 與系統監控"),
             "監控": ("agents", "Agent 與系統監控"),

@@ -76,13 +76,9 @@ def _synthesize_edge_hk(text: str, voice: str = "zh-HK-WanLungNeural") -> bytes:
 
 
 def _read_gemini_key() -> str:
-    if not _KEYS_PATH.is_file():
-        return ""
-    for ln in _KEYS_PATH.read_text(encoding="utf-8-sig").splitlines():
-        ln = ln.strip()
-        if ln.startswith("GEMINI_API_KEY="):
-            return ln.split("=", 1)[1].strip()
-    return ""
+    from ultron.jarvis_desktop.cloud_models import get_api_key
+
+    return get_api_key("GEMINI_API_KEY")
 
 
 def _synthesize_gemini_tts(text: str, voice: str = "Charon") -> tuple[bytes, str]:

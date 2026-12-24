@@ -11,7 +11,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, AsyncIterator
 
 import httpx
 import opencc
@@ -36,8 +36,13 @@ _IMAGE_VIDEO_KEYWORDS = (
 )
 
 def _build_cantonese_system_prompt(is_first_turn: bool) -> str:
+    from datetime import datetime
+
+    now = datetime.now().astimezone()
+    now_str = f"{now:%Y年%m月%d日} 星期{'一二三四五六日'[now.weekday()]} {now:%H:%M:%S} (UTC{now:%z})"
     base = (
         "你係 Jarvis，具備即時聯網搜尋與數據分析能力嘅私人桌面 AI 助理。"
+        f"目前本機系統時間係 {now_str}；涉及現在時間、日期或今日／聽日／尋日時必須以此本機系統時間為準，切勿猜測或引用舊網頁時間。"
         "當系統提供網上搜尋摘要、網頁詳情或即時氣象遙測資料時，請直接根據最新資料作答，切勿自稱離線或無法上網。"
         "請一律使用簡潔、自然地道嘅繁體中文（香港廣東話口語或書面語）回覆，絕對唔可以用簡體中文，語氣自然唔好機械式；"
         "如有比較、統計或預報數據，先用 1 至 2 句講重點，必要時再附簡潔 Markdown 表格。"
@@ -217,7 +222,7 @@ class ModelManager:
 
         cloud_items: list[dict[str, Any]] = []
         for cp in list_cloud_providers(self._cfg):
-            if cp.get("enabled") and cp.get("has_key"):
+            if cp.get("has_key"):
                 cloud_items.append(
                     {
                         "id": cp["id"],
@@ -662,3 +667,139 @@ class ModelManager:
                 out_txt = _strip_redundant_name_prefix(out_txt)
             choices[0]["message"]["content"] = out_txt
         return data
+
+    def list_fallback_candidates(
+        self,
+        *,
+        exclude_id: str | None = None,
+        web_bridge_status: dict[str, Any] | None = None,
+        privacy_mode: str = "guarded",
+    ) -> list[dict[str, Any]]:
+        listing = self.list_models(web_bridge_status)
+        out: list[dict[str, Any]] = []
+        for m in listing.get("models", []):
+            if m.get("id") == exclude_id:
+                continue
+            if m.get("status") not in ("downloaded", "running"):
+                continue
+            src = m.get("source")
+            if privacy_mode == "strict" and src in ("cloud", "web_bridge"):
+                continue
+            if src == "web_bridge" and not m.get("bridge_online"):
+                continue
+            out.append({"id": m["id"], "name": m["name"], "source": src})
+        return out[:6]
+
+    async def stream_chat_completion(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        temperature: float = 0.4,
+        max_tokens: int = 1024,
+        inject_cantonese_prompt: bool = True,
+        web_bridge: Any = None,
+        override_model_id: str | None = None,
+        memory_block: str = "",
+    ) -> AsyncIterator[dict[str, Any]]:
+        model = self._describe_remote_model(override_model_id) if override_model_id else self._active_model
+        if not model:
+            raise RuntimeError("目前未載入任何模型，請先於上方下拉選單選擇網上模型或本機模型。")
+
+        is_first_turn = not any(m.get("role") == "assistant" for m in messages)
+        sys_prompt = _build_cantonese_system_prompt(is_first_turn)
+        if inject_cantonese_prompt and memory_block:
+            sys_prompt = sys_prompt + "\n\n" + memory_block
+        payload_msgs = list(messages)
+        if inject_cantonese_prompt:
+            if not payload_msgs or payload_msgs[0].get("role") != "system":
+                payload_msgs.insert(0, {"role": "system", "content": sys_prompt})
+            else:
+                payload_msgs[0] = {
+                    **payload_msgs[0],
+                    "content": sys_prompt + "\n" + str(payload_msgs[0].get("content", "")),
+                }
+
+        from ultron.jarvis_desktop.privacy import get_privacy_mode, log_cloud_call, redact_messages, redact_text
+
+        src = model.get("source")
+        if src == "web_bridge":
+            if web_bridge is None:
+                raise RuntimeError("Chrome 橋接服務未就緒")
+            provider = str(model.get("provider", "gemini"))
+            mode = get_privacy_mode(self._cfg)
+            if mode == "strict":
+                log_cloud_call(f"web-bridge:{provider}", str(model.get("name", provider)), len(payload_msgs), 0, blocked=True, mode=mode)
+                raise RuntimeError(f"私隱模式為「純本機」，已封鎖網上模型「{model.get('name', provider)}」。請改選本機模型，或到 設定 › 私隱與安全 切換模式。")
+            last_user = next((str(m["content"]) for m in reversed(messages) if m.get("role") == "user"), "").strip()
+            mem_prefix = f"{memory_block}\n\n" if (inject_cantonese_prompt and memory_block) else ""
+            if inject_cantonese_prompt:
+                prefix = (
+                    "請以簡短繁體中文（香港廣東話，2至3句重點回覆）回答；如有數據可附圖表或表格："
+                    if is_first_turn
+                    else "直接自然簡短繁體中文（香港廣東話）回答，無須再重複稱呼名字："
+                )
+                full_prompt = f"{mem_prefix}{prefix}{last_user}"
+            else:
+                full_prompt = f"{mem_prefix}{last_user}"
+            redactions = 0
+            if mode == "guarded":
+                full_prompt, redactions = redact_text(full_prompt)
+            log_cloud_call(f"web-bridge:{provider}", str(model.get("name", provider)), len(payload_msgs), redactions, mode=mode)
+            bridge_res = await web_bridge.ask(provider, full_prompt)
+            out_txt = self.to_traditional_hk(bridge_res["reply"])
+            if not is_first_turn:
+                out_txt = _strip_redundant_name_prefix(out_txt)
+            if out_txt:
+                yield {"type": "delta", "text": out_txt}
+            yield {
+                "type": "meta",
+                "model_name": model.get("name"),
+                "raw_text": self.to_traditional_hk(bridge_res.get("raw_text", "")),
+                "dom_visuals": bridge_res.get("visuals", []),
+            }
+            return
+
+        if src == "cloud":
+            from ultron.jarvis_desktop.cloud_models import stream_cloud_provider
+
+            mode = get_privacy_mode(self._cfg)
+            if mode == "strict":
+                log_cloud_call(str(model.get("id", "cloud")), str(model.get("name", "cloud")), len(payload_msgs), 0, blocked=True, mode=mode)
+                raise RuntimeError(f"私隱模式為「純本機」，已封鎖網上模型「{model.get('name', 'cloud')}」。請改選本機模型，或到 設定 › 私隱與安全 切換模式。")
+            redactions = 0
+            if mode == "guarded":
+                payload_msgs, redactions = redact_messages(payload_msgs)
+            log_cloud_call(str(model.get("id", "cloud")), str(model.get("name", "cloud")), len(payload_msgs), redactions, mode=mode)
+            async for chunk in stream_cloud_provider(model["id"], payload_msgs, self._cfg):
+                yield {"type": "delta", "text": self.to_traditional_hk(chunk)}
+            yield {"type": "meta", "model_name": model.get("name"), "raw_text": "", "dom_visuals": []}
+            return
+
+        url = model["endpoint_url"]
+        body = {
+            "model": model["api_model"],
+            "messages": payload_msgs,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "stream": True,
+        }
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            async with client.stream("POST", url, json=body) as r:
+                if r.status_code != 200:
+                    err_bytes = await r.aread()
+                    raise RuntimeError(f"本機模型推論失敗（HTTP {r.status_code}）：{err_bytes.decode('utf-8', 'ignore')[:300]}")
+                async for line in r.aiter_lines():
+                    s = line.strip()
+                    if not s.startswith("data:"):
+                        continue
+                    payload = s[5:].strip()
+                    if payload == "[DONE]":
+                        break
+                    try:
+                        obj = json.loads(payload)
+                        delta = ((obj.get("choices") or [{}])[0].get("delta") or {}).get("content")
+                        if delta:
+                            yield {"type": "delta", "text": self.to_traditional_hk(str(delta))}
+                    except Exception:
+                        continue
+        yield {"type": "meta", "model_name": model.get("name"), "raw_text": "", "dom_visuals": []}

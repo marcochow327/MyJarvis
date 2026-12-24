@@ -1,0 +1,33 @@
+name: Jarvis CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Python test dependencies
+        run: python -m pip install --disable-pip-version-check fastapi httpx numpy opencc-python-reimplemented psutil pydantic croniter
+      - name: Run Python unit tests
+        run: |
+          $env:PYTHONPATH = "src"
+          python -m unittest discover -s tests/jarvis_desktop -p "test_*.py" -v
+      - name: Pin the frontend package-manager version
+        run: npm install --global npm@11.19.0
+      - name: Frontend tests and Windows release build
+        working-directory: frontend
+        run: |
+          npm ci
+          npm test
+          npm run build

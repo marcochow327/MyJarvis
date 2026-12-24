@@ -107,7 +107,7 @@ export function SelfCheckModal({
   report,
   onClose,
 }: {
-  report: { ok: boolean; items: { name: string; ok: boolean; detail: string }[] } | null;
+  report: { ok: boolean; items: { name: string; ok: boolean; detail: string; severity?: string }[] } | null;
   onClose: () => void;
 }) {
   if (!report) return null;
@@ -116,12 +116,15 @@ export function SelfCheckModal({
       <div className="w-full max-w-lg rounded-2xl border border-cyan-500/40 bg-slate-950 p-5 shadow-2xl">
         <div className="flex items-center justify-between">
           <h3 className="text-base font-bold text-cyan-200">系統逐項自檢結果（--check）</h3>
-          <button type="button" onClick={onClose} className="text-xs text-slate-400 hover:text-white">關閉</button>
+          <div className="flex items-center gap-3">
+            <span className={`text-xs ${report.ok ? 'text-emerald-300' : 'text-amber-300'}`}>{report.ok ? '必要項目正常' : '有項目需要處理'}</span>
+            <button type="button" onClick={onClose} className="text-xs text-slate-400 hover:text-white">關閉</button>
+          </div>
         </div>
         <div className="mt-3 max-h-96 space-y-2 overflow-y-auto pr-1">
           {report.items.map((it) => (
             <div key={it.name} className="flex items-start gap-2 rounded-lg border border-slate-800 bg-slate-900/70 p-2.5 text-xs">
-              {it.ok ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" /> : <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />}
+              {it.ok ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" /> : it.severity === 'warning' ? <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" /> : <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />}
               <div>
                 <div className="font-semibold text-slate-100">{it.name}</div>
                 <div className="text-slate-400">{it.detail}</div>

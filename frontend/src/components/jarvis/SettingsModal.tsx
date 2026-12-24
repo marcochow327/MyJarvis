@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FolderLock, Globe, Mic, Plus, RefreshCw, Settings, Trash2, Volume2 } from 'lucide-react';
 import { AutoRoutePanel } from './AutoRoutePanel';
+import { jarvisFetch } from './apiClient';
 import { MemoryPanel } from './MemoryPanel';
 import { PrivacyPanel } from './PrivacyPanel';
 import { ProtonVpnPanel } from './ProtonVpnPanel';
@@ -61,6 +62,8 @@ interface SettingsModalProps {
   onPrivacyChanged?: (m: PrivacyMode) => void;
   wakeWordEnabled?: boolean;
   onToggleWakeWord?: () => void;
+  kwsStrictMode?: boolean;
+  onToggleKwsStrictMode?: () => void;
 }
 
 type TabId = 'audio' | 'cloud' | 'search' | 'folders' | 'privacy' | 'memory' | 'routines';
@@ -104,6 +107,8 @@ export function SettingsModal({
   onPrivacyChanged,
   wakeWordEnabled = true,
   onToggleWakeWord,
+  kwsStrictMode = false,
+  onToggleKwsStrictMode,
 }: SettingsModalProps) {
   const [tab, setTab] = useState<TabId>('audio');
   const [copiedPath, setCopiedPath] = useState(false);
@@ -128,7 +133,7 @@ export function SettingsModal({
 
   const refreshVpnStatus = useCallback(async () => {
     try {
-      const r = await fetch('/api/jarvis/vpn/status');
+      const r = await jarvisFetch('/api/jarvis/vpn/status');
       if (r.ok) setVpnStatus(await r.json());
     } catch {
       setVpnStatus(null);
@@ -209,7 +214,7 @@ export function SettingsModal({
   const runSearchTest = async () => {
     setSearchTestResult('測試上網搜尋中...');
     try {
-      const r = await fetch('/api/jarvis/web-search/test', {
+      const r = await jarvisFetch('/api/jarvis/web-search/test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: '香港今日天氣' }),
@@ -442,6 +447,18 @@ export function SettingsModal({
                   講「Jarvis」停頓即開始聆聽，或一口氣講「Jarvis 今日天氣點樣」直接執行。
                 </div>
                 <div className="flex items-center justify-between text-xs">
+                  <span className="text-slate-300">KWS 極速省電模式（只偵測英文 Jarvis，省 CPU）</span>
+                  <button
+                    type="button"
+                    onClick={onToggleKwsStrictMode}
+                    className={`rounded-lg px-3 py-1 text-xs font-semibold ${
+                      kwsStrictMode ? 'bg-emerald-600 text-white' : 'border border-slate-700 bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    {kwsStrictMode ? '已開啟' : '已關閉'}
+                  </button>
+                </div>
+                <div className="flex items-center justify-between text-xs">
                   <span className="text-slate-300">連續對話模式（播完自動繼續聽）</span>
                   <button
                     type="button"
@@ -506,7 +523,7 @@ export function SettingsModal({
                     type="button"
                     onClick={async () => {
                       setVpnActionResult('正在開啟 hide.me...');
-                      const r = await fetch('/api/jarvis/vpn/open', { method: 'POST' });
+                      const r = await jarvisFetch('/api/jarvis/vpn/open', { method: 'POST' });
                       const d = await r.json().catch(() => ({}));
                       setVpnActionResult(d.detail || (r.ok ? '已開啟 hide.me' : '無法開啟 hide.me'));
                       await refreshVpnStatus();
@@ -519,7 +536,7 @@ export function SettingsModal({
                     type="button"
                     onClick={() => {
                       const next = !vpnStatus?.enabled;
-                      void fetch('/api/jarvis/vpn/preferences', {
+                      void jarvisFetch('/api/jarvis/vpn/preferences', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ vpn_enabled: next, vpn_region: 'United States' }),
@@ -562,14 +579,14 @@ export function SettingsModal({
                 <div className="flex flex-wrap gap-2 pt-1.5">
                   <button
                     type="button"
-                    onClick={() => void fetch('/api/jarvis/web-bridge/open-chrome-extensions', { method: 'POST' })}
+                    onClick={() => void jarvisFetch('/api/jarvis/web-bridge/open-chrome-extensions', { method: 'POST' })}
                     className="rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25"
                   >
                     開啟 Chrome 擴充功能頁
                   </button>
                   <button
                     type="button"
-                    onClick={() => void fetch('/api/jarvis/web-bridge/open-extensions-folder', { method: 'POST' })}
+                    onClick={() => void jarvisFetch('/api/jarvis/web-bridge/open-extensions-folder', { method: 'POST' })}
                     className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-700"
                   >
                     開啟擴充功能資料夾
@@ -588,7 +605,7 @@ export function SettingsModal({
                   <button
                     type="button"
                     onClick={() =>
-                      void fetch('/api/jarvis/web-bridge/open-provider', {
+                      void jarvisFetch('/api/jarvis/web-bridge/open-provider', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ provider: 'gemini' }),

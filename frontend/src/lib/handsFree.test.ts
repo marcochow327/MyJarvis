@@ -1,6 +1,38 @@
 import { describe, expect, it } from 'vitest';
 
-import { shouldAutoStartMic, transcriptStandbyHint } from './handsFree';
+import { isVoiceCancelPhrase, isVoiceFillerTranscript, shouldAutoStartMic, transcriptStandbyHint } from './handsFree';
+
+describe('isVoiceCancelPhrase', () => {
+  it.each(['冇事啦', '關閉。', '停止！', '取消', 'never mind', 'Stop'])(
+    'recognizes standalone cancellation phrase %s',
+    (phrase) => {
+      expect(isVoiceCancelPhrase(phrase)).toBe(true);
+    },
+  );
+
+  it.each(['停止播放音樂', '我想停止一下播放', 'close the window'])(
+    'does not cancel a longer spoken request: %s',
+    (phrase) => {
+      expect(isVoiceCancelPhrase(phrase)).toBe(false);
+    },
+  );
+});
+
+describe('isVoiceFillerTranscript', () => {
+  it.each(['嗯', '嗯嗯', '嗯，嗯。', '  嗯  '])(
+    'recognizes a standalone filler transcript: %s',
+    (text) => {
+      expect(isVoiceFillerTranscript(text)).toBe(true);
+    },
+  );
+
+  it.each(['嗯，我想問時間', '唔', '好'])(
+    'keeps meaningful speech: %s',
+    (text) => {
+      expect(isVoiceFillerTranscript(text)).toBe(false);
+    },
+  );
+});
 
 describe('shouldAutoStartMic', () => {
   const ready = {

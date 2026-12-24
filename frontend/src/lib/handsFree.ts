@@ -6,6 +6,41 @@ export type AutoStartMicInput = {
   micActive: boolean;
 };
 
+const VOICE_CANCEL_PHRASES = new Set([
+  '冇事',
+  '冇事啦',
+  '關閉',
+  '關掉',
+  '停止',
+  '取消',
+  '算了',
+  '算啦',
+  '唔使啦',
+  '唔洗啦',
+  'cancel',
+  'never mind',
+  'nevermind',
+  'no need',
+  'stop',
+]);
+
+export function isVoiceCancelPhrase(text: string): boolean {
+  return VOICE_CANCEL_PHRASES.has(normalizeVoicePhrase(text));
+}
+
+function normalizeVoicePhrase(text: string): string {
+  return text
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[，,。.!！?？、:：;；"'“”‘’「」『』（）()]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function isVoiceFillerTranscript(text: string): boolean {
+  return /^嗯+$/.test(normalizeVoicePhrase(text).replace(/\s/g, ''));
+}
+
 /**
  * Decide whether the HUD should automatically open the microphone on mount or
  * when returning from the onboarding tour. Uses `alreadyAttempted` so a manual

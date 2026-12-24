@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { Mic, Square, Volume2, VolumeX } from 'lucide-react';
 import type { AudioReactiveController } from './audioReactive';
 import type { JarvisVisualState, TTSStatus } from './types';
@@ -45,26 +45,6 @@ export function VoiceSubtitleBar({
   onToggleWakeWord,
 }: VoiceSubtitleBarProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [revealed, setRevealed] = useState(subtitle);
-
-  useEffect(() => {
-    if (!subtitle || performanceMode) {
-      setRevealed(subtitle);
-      return;
-    }
-    let idx = 0;
-    setRevealed('');
-    const timer = window.setInterval(() => {
-      idx += 2;
-      if (idx >= subtitle.length) {
-        setRevealed(subtitle);
-        window.clearInterval(timer);
-      } else {
-        setRevealed(subtitle.slice(0, idx));
-      }
-    }, 24);
-    return () => window.clearInterval(timer);
-  }, [subtitle, performanceMode]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -191,12 +171,15 @@ export function VoiceSubtitleBar({
       <div className="min-w-0 flex-1">
         <div className="jarvis-font-mono truncate text-[11px] uppercase tracking-wider text-cyan-400/75">
           廣東話即時字幕（SenseVoiceSmall）· 咪高峰：{selectedMicLabel || '系統預設'}
+          {recording ? ' · 即時收音中' : wakeWordListening ? ' · 監聽出字中' : ''}
         </div>
         <div className="truncate text-lg font-semibold text-cyan-50">
-          {revealed ||
-            (wakeWordEnabled
-              ? `一直聆聽中。講「${wakeWord || 'Jarvis'}」或「開MIC」即可喚醒…`
-              : '請撳左邊圓形掣講廣東話，或者喺右邊輸入文字指令…')}
+          {subtitle ||
+            (recording
+              ? '正在聆聽廣東話…（講「冇事啦」、「關閉」或「停止」可取消）'
+              : wakeWordEnabled
+                ? `一直聆聽中。講「${wakeWord || 'Jarvis'}」、「啟動」或「我想問」即可喚醒…`
+                : '請撳左邊圓形掣講廣東話，或者喺右邊輸入文字指令…')}
         </div>
       </div>
 

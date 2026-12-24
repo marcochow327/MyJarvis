@@ -220,3 +220,14 @@ class OutcomeManager:
         plan["status"] = "undone"
         self._save_plan(plan)
         return {"plan_id": plan_id, "restored": restored, "errors": errors, "status": "undone"}
+
+    def clear_all(self) -> int:
+        removed = 0
+        for f in self.journal_dir.glob("*.json"):
+            try:
+                f.unlink()
+                removed += 1
+            except OSError:
+                continue
+        self._plans.clear()
+        return removed

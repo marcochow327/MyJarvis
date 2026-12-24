@@ -42,6 +42,8 @@ use_itn = true
 num_threads = 4
 wake_word_enabled = true
 wake_word = "Jarvis"
+kws_model_dir = "E:/AI-Models/speech/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
+kws_strict_mode = false
 
 [tts]
 engine = "cosyvoice"

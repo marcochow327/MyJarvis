@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { BarChart3, Minus, Plus, RotateCcw } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { BarChart3, Hand, Minus, Plus, RotateCcw, X } from 'lucide-react';
 import * as THREE from 'three';
 import type { AudioReactiveController } from './audioReactive';
 import type { JarvisVisualState } from './types';
@@ -10,6 +10,7 @@ interface Viewport3DProps {
   cameraOn: boolean;
   explodeTarget: number; // 0 = 合體, 1 = 爆炸分解
   rotateDelta: { dx: number; dy: number; seq: number };
+  spinImpulse?: { vx: number; vy: number; seq: number };
   visualState?: JarvisVisualState;
   performanceMode?: boolean;
   audioController?: AudioReactiveController | null;
@@ -56,6 +57,7 @@ export function Viewport3D({
   cameraOn,
   explodeTarget,
   rotateDelta,
+  spinImpulse,
   visualState = 'idle',
   performanceMode = false,
   audioController = null,
@@ -68,8 +70,10 @@ export function Viewport3D({
   onResetRequest,
 }: Viewport3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const [showGestureGuide, setShowGestureGuide] = useState(false);
   const explodeRef = useRef(explodeTarget);
   const targetRotRef = useRef({ x: 0.16, y: 0.4 });
+  const spinVelRef = useRef({ vx: 0, vy: 0 });
   const zoomRef = useRef(zoom);
   const manualRotation = useRef(false);
   const stateRef = useRef<JarvisVisualState>(visualState);
@@ -102,12 +106,26 @@ export function Viewport3D({
   useEffect(() => {
     if (rotateDelta.seq > 0) {
       manualRotation.current = !!(rotateDelta.dx || rotateDelta.dy);
-      if (!manualRotation.current) targetRotRef.current = { x: 0.16, y: 0.4 };
+      if (!manualRotation.current) {
+        targetRotRef.current = { x: 0.16, y: 0.4 };
+        spinVelRef.current = { vx: 0, vy: 0 };
+      }
       targetRotRef.current.y += rotateDelta.dx;
       targetRotRef.current.x = Math.max(-1.1, Math.min(1.1, targetRotRef.current.x + rotateDelta.dy));
       lastInteractAtRef.current = performance.now();
     }
   }, [rotateDelta]);
+
+  useEffect(() => {
+    if (spinImpulse && spinImpulse.seq > 0) {
+      spinVelRef.current = {
+        vx: Math.max(-9, Math.min(9, spinVelRef.current.vx * 0.45 + spinImpulse.vx)),
+        vy: Math.max(-6, Math.min(6, spinVelRef.current.vy * 0.45 + spinImpulse.vy)),
+      };
+      manualRotation.current = true;
+      lastInteractAtRef.current = performance.now();
+    }
+  }, [spinImpulse]);
 
   useEffect(() => {
     const el = mountRef.current;
@@ -616,6 +634,17 @@ export function Viewport3D({
       const neuScale = 1 + THREE.MathUtils.smoothstep(currentExplode, 0, 0.65) * 0.52;
       neuralGroup.scale.set(neuScale, neuScale, neuScale);
 
+      if (Math.hypot(spinVelRef.current.vx, spinVelRef.current.vy) > 0.015) {
+        targetRotRef.current.y += spinVelRef.current.vx * dt;
+        targetRotRef.current.x = Math.max(-1.25, Math.min(1.25, targetRotRef.current.x + spinVelRef.current.vy * dt));
+        const drag = Math.exp(-1.15 * dt);
+        spinVelRef.current.vx *= drag;
+        spinVelRef.current.vy *= drag;
+        lastInteractAtRef.current = now;
+      } else if (spinVelRef.current.vx !== 0 || spinVelRef.current.vy !== 0) {
+        spinVelRef.current = { vx: 0, vy: 0 };
+      }
+
       if (!manualRotation.current && pointer === null && !isPerf && now - lastInteractAtRef.current > 650) {
         targetRotRef.current.y += (st === 'thinking' ? 0.33 : 0.096) * dt;
       }
@@ -684,7 +713,7 @@ export function Viewport3D({
 
       <div className="absolute bottom-3 left-[22%] right-2 flex flex-col items-center gap-2 2xl:right-[22%]">
         <div className="pointer-events-none rounded bg-slate-950/75 px-2 py-1 text-center text-[11px] text-cyan-100/80">
-          {cameraOn ? '單手捏合拖動旋轉 · 雙手捏合拉開放大、收近縮小' : '拖動旋轉 · 滾輪縮放 · 開啟手勢鏡頭即可隔空操控'}
+          {cameraOn ? '手掌慢開合調節分解 · 攤手撥動慣性旋轉 · 捏合拖動／縮放' : '拖動旋轉 · 滾輪縮放 · 開啟手勢鏡頭即可隔空操控'}
         </div>
         <label className="flex w-full max-w-xs items-center gap-3 rounded-lg border border-cyan-500/20 bg-slate-950/90 px-3 py-1 text-xs text-cyan-100">
           分解程度
@@ -715,6 +744,44 @@ export function Viewport3D({
           <RotateCcw className="h-3.5 w-3.5" />重置
         </button>
         </div>
+      </div>
+
+      {/* 右下角手勢操控指南圖示與說明卡 */}
+      <div className="absolute bottom-3 right-3 z-20">
+        {showGestureGuide && (
+          <div className="jarvis-chamfer mb-2 w-72 rounded-xl border border-cyan-500/45 bg-slate-950/95 p-3 text-xs text-slate-200 shadow-[0_0_24px_rgba(6,182,212,0.25)] backdrop-blur-md">
+            <div className="mb-2 flex items-center justify-between border-b border-cyan-500/20 pb-1.5">
+              <span className="font-semibold text-cyan-300">手勢操控指南</span>
+              <button
+                type="button"
+                onClick={() => setShowGestureGuide(false)}
+                className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                aria-label="關閉手勢指南"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <ul className="space-y-1.5 text-[11px] leading-relaxed text-slate-300">
+              <li><span className="font-semibold text-amber-300">手掌慢慢開合</span>：張掌↔握拳無段控制分解程度（0%–100%），快速張合不會誤觸。</li>
+              <li><span className="font-semibold text-cyan-300">攤開手向左右上下撥</span>：推動核心慣性旋轉，並隨阻力慢慢停下。</li>
+              <li><span className="font-semibold text-emerald-300">單手捏合拖動</span>：精準旋轉 3D 角度。</li>
+              <li><span className="font-semibold text-sky-300">雙手捏合拉開／收近</span>：放大或縮小投影（50%–300%）。</li>
+            </ul>
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={() => setShowGestureGuide((v) => !v)}
+          aria-label="手勢操控指南"
+          title="手勢操控指南"
+          className={`flex h-9 w-9 items-center justify-center rounded-full border transition ${
+            showGestureGuide
+              ? 'border-cyan-300 bg-cyan-500/30 text-white shadow-[0_0_16px_rgba(34,211,238,0.55)]'
+              : 'border-cyan-500/45 bg-slate-950/90 text-cyan-300 hover:border-cyan-400 hover:bg-cyan-500/20'
+          }`}
+        >
+          <Hand className="h-4 w-4" />
+        </button>
       </div>
     </div>
   );

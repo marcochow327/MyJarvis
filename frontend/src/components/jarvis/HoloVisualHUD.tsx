@@ -6,7 +6,7 @@ interface HoloVisualHUDProps {
   activeVisual: HoloVisual | null;
   history: HoloVisual[];
   onSelectVisual: (v: HoloVisual) => void;
-  onBackTo3D: () => void;
+  onBackToCore: () => void;
 }
 
 function ArcGauge({
@@ -332,7 +332,7 @@ function TableHoloView({ v }: { v: Extract<HoloVisual, { kind: 'table' }> }) {
   );
 }
 
-export function HoloVisualHUD({ activeVisual, history, onSelectVisual, onBackTo3D }: HoloVisualHUDProps) {
+export function HoloVisualHUD({ activeVisual, history, onSelectVisual, onBackToCore }: HoloVisualHUDProps) {
   return (
     <div className="jarvis-chamfer jarvis-corner-ticks relative flex h-full flex-col gap-3 overflow-hidden p-4">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-cyan-500/20 pb-2.5">
@@ -344,11 +344,11 @@ export function HoloVisualHUD({ activeVisual, history, onSelectVisual, onBackTo3
         </div>
         <button
           type="button"
-          onClick={onBackTo3D}
+          onClick={onBackToCore}
           className="flex items-center gap-1.5 rounded border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25"
         >
           <Box className="h-3.5 w-3.5" />
-          切換 3D 核心投影台
+          返回核心投影
         </button>
       </div>
 

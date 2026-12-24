@@ -1,9 +1,15 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { jarvisFetch } from './apiClient';
+import { assessResourcePressure } from './resourcePolicy';
 import type { AgentItem, TelemetryMetrics } from './types';
 
 interface AgentTelemetryViewProps {
   metrics: TelemetryMetrics | null;
   agents: AgentItem[];
   onCycleAgentStatus: (agent: AgentItem) => void;
+  performanceMode: boolean;
+  onEnablePerformanceMode: () => void;
 }
 
 const STATUS_STYLE: Record<string, { label: string; cls: string }> = {
@@ -13,7 +19,31 @@ const STATUS_STYLE: Record<string, { label: string; cls: string }> = {
   idle: { label: '待機', cls: 'bg-slate-700/40 text-slate-300 border-slate-600' },
 };
 
-export function AgentTelemetryView({ metrics, agents, onCycleAgentStatus }: AgentTelemetryViewProps) {
+export function AgentTelemetryView({
+  metrics,
+  agents,
+  onCycleAgentStatus,
+  performanceMode,
+  onEnablePerformanceMode,
+}: AgentTelemetryViewProps) {
+  const [perf, setPerf] = useState<{
+    recent: { ts: string; kind: string; duration_ms: number; ttft_ms?: number; model?: string; vram_mib?: number }[];
+    stats: { stt_avg_ms: number; llm_avg_ms: number; llm_ttft_avg_ms: number; tts_avg_ms: number; vram_peak_mib: number; count: number };
+  } | null>(null);
+
+  const loadPerf = useCallback(async () => {
+    try {
+      const r = await jarvisFetch('/api/jarvis/perf');
+      if (r.ok) setPerf(await r.json());
+    } catch { /* ignore */ }
+  }, []);
+
+  useEffect(() => {
+    void loadPerf();
+    const id = window.setInterval(() => void loadPerf(), 10000);
+    return () => window.clearInterval(id);
+  }, [loadPerf]);
+
   const cards = [
     { label: 'CPU 使用率', val: `${metrics?.cpu ?? 0}%`, sub: '本機處理器負載', pct: metrics?.cpu ?? 0, color: 'text-cyan-400 border-cyan-500/40' },
     { label: 'RAM 記憶體', val: `${metrics?.ram ?? 0}%`, sub: metrics?.ramText ?? '--', pct: metrics?.ram ?? 0, color: 'text-fuchsia-400 border-fuchsia-500/40' },
@@ -27,13 +57,31 @@ export function AgentTelemetryView({ metrics, agents, onCycleAgentStatus }: Agen
     { label: 'SSD 磁碟與 I/O', val: `${metrics?.diskActive ?? 0}%`, sub: metrics?.diskActiveText ?? '--', pct: metrics?.diskActive ?? 0, color: 'text-amber-400 border-amber-500/40' },
     { label: '本機網路介面', val: '離線安全', sub: metrics?.networkText ?? '--', pct: 100, color: 'text-sky-400 border-sky-500/40' },
   ];
+  const resourcePressure = assessResourcePressure(metrics);
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto rounded-xl border border-cyan-500/25 bg-slate-950/80 p-4">
       <div>
         <h2 className="text-base font-bold text-cyan-200">系統資源戰情監控（整合 agent-hud）</h2>
-        <p className="text-xs text-slate-400">即時監察 RTX 3060 12GB VRAM、RAM、SSD 與本機 Agent 任務狀態</p>
+        <p className="text-xs text-slate-400">即時監察 GPU／VRAM、RAM、SSD 與本機 Agent 任務狀態；資源緊張時先提示，不會自行卸載模型。</p>
       </div>
+
+      {resourcePressure ? (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-950/30 p-3 text-xs">
+          <span className="text-amber-100">
+            {resourcePressure === 'vram-critical'
+              ? 'VRAM 已達安全門檻，效能模式已自動啟用。'
+              : resourcePressure === 'ram-critical'
+                ? 'RAM 已達安全門檻，效能模式已自動啟用。'
+                : '資源使用偏高；可啟用效能模式降低動畫與背景負載。'}
+          </span>
+          {!performanceMode && resourcePressure === 'elevated' && (
+            <button type="button" onClick={onEnablePerformanceMode} className="rounded border border-amber-400/50 px-2.5 py-1.5 font-semibold text-amber-100 hover:bg-amber-500/10">
+              啟用效能模式
+            </button>
+          )}
+        </div>
+      ) : null}
 
       <div className="grid grid-cols-5 gap-3">
         {cards.map((c) => (
@@ -76,6 +124,61 @@ export function AgentTelemetryView({ metrics, agents, onCycleAgentStatus }: Agen
             );
           })}
         </div>
+      </div>
+
+      <div className="mt-1 rounded-xl border border-slate-800 bg-slate-900/70 p-3.5">
+        <div className="mb-2 flex items-center justify-between">
+          <div>
+            <h3 className="text-sm font-semibold text-cyan-200">效能遙測面板（延遲與 VRAM 峰值）</h3>
+            <p className="text-[11px] text-slate-400">統計最近 {perf?.stats.count ?? 0} 次語音與推論紀錄</p>
+          </div>
+          <button
+            type="button"
+            onClick={async () => {
+              await jarvisFetch('/api/jarvis/perf', { method: 'DELETE' });
+              await loadPerf();
+            }}
+            className="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-slate-300 hover:border-cyan-500/40"
+          >
+            重設統計
+          </button>
+        </div>
+
+        <div className="mb-3 grid grid-cols-5 gap-2 text-xs">
+          <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2">
+            <div className="text-[10px] text-slate-400">STT 平均</div>
+            <div className="jarvis-font-mono text-sm font-bold text-emerald-300">{perf?.stats.stt_avg_ms ?? 0} ms</div>
+          </div>
+          <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2">
+            <div className="text-[10px] text-slate-400">LLM 首字 TTFT</div>
+            <div className="jarvis-font-mono text-sm font-bold text-cyan-300">{perf?.stats.llm_ttft_avg_ms ?? 0} ms</div>
+          </div>
+          <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2">
+            <div className="text-[10px] text-slate-400">LLM 總耗時</div>
+            <div className="jarvis-font-mono text-sm font-bold text-sky-300">{perf?.stats.llm_avg_ms ?? 0} ms</div>
+          </div>
+          <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2">
+            <div className="text-[10px] text-slate-400">TTS 平均</div>
+            <div className="jarvis-font-mono text-sm font-bold text-amber-300">{perf?.stats.tts_avg_ms ?? 0} ms</div>
+          </div>
+          <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2">
+            <div className="text-[10px] text-slate-400">VRAM 峰值</div>
+            <div className="jarvis-font-mono text-sm font-bold text-rose-300">{perf?.stats.vram_peak_mib ?? 0} MiB</div>
+          </div>
+        </div>
+
+        {(perf?.recent.length ?? 0) > 0 && (
+          <div className="h-36 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={(perf?.recent ?? []).slice(-20)}>
+                <XAxis dataKey="kind" tick={{ fontSize: 10, fill: '#94a3b8' }} />
+                <YAxis tick={{ fontSize: 10, fill: '#94a3b8' }} width={42} />
+                <Tooltip contentStyle={{ backgroundColor: '#020617', borderColor: '#0891b2', fontSize: 11 }} />
+                <Bar dataKey="duration_ms" fill="#22d3ee" radius={[3, 3, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
       </div>
     </div>
   );

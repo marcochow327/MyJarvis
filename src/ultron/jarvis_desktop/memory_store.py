@@ -85,6 +85,18 @@ class MemoryStore:
             row = self._conn.execute("SELECT COUNT(*) AS c FROM memories").fetchone()
         return int(row["c"]) if row else 0
 
+    def prune_older_than(self, cutoff_str: str) -> int:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM memories WHERE created_at < ?", (cutoff_str,))
+            self._conn.commit()
+            return int(cur.rowcount)
+
+    def clear_all(self) -> int:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM memories")
+            self._conn.commit()
+            return int(cur.rowcount)
+
     def prompt_block(self, max_chars: int = 1200) -> str:
         items = self.list(limit=30)
         if not items:
