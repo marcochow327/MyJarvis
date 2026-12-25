@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from ultron.core.config import MemoryFilesConfig
-from ultron.core.paths import get_config_dir
-from ultron.prompt.builder import SystemPromptBuilder
+from myjarvis.core.config import MemoryFilesConfig
+from myjarvis.core.paths import get_config_dir
+from myjarvis.prompt.builder import SystemPromptBuilder
 
 
 def test_empty_persona_passes_through_global_defaults():
@@ -41,7 +41,7 @@ def test_none_persona_build_does_not_raise(tmp_path, monkeypatch):
     """
     import dataclasses
 
-    from ultron.core.config import load_config
+    from myjarvis.core.config import load_config
 
     monkeypatch.setenv("OPENJARVIS_HOME", str(tmp_path / "home"))
     cfg = load_config(tmp_path / "missing-config.toml")

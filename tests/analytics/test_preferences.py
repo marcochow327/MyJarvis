@@ -12,11 +12,11 @@ import tomllib
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from ultron.analytics.client import AnalyticsClient
-from ultron.core.config import UltronConfig, load_config
-from ultron.core.events import EventBus, EventType
-from ultron.server import analytics_routes
-from ultron.server.auth_middleware import AuthMiddleware
+from myjarvis.analytics.client import AnalyticsClient
+from myjarvis.core.config import UltronConfig, load_config
+from myjarvis.core.events import EventBus, EventType
+from myjarvis.server import analytics_routes
+from myjarvis.server.auth_middleware import AuthMiddleware
 
 
 @pytest.fixture

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from ultron import owner_lock
+from myjarvis import owner_lock
 
 
 @pytest.fixture(autouse=True)
@@ -42,7 +42,7 @@ def test_gate_only_bites_owner_tools_when_locked():
 def test_routes_and_run_tool_gate(monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
 
-    from ultron.server import ultron_brain
+    from myjarvis.server import ultron_brain
 
     monkeypatch.setattr(owner_lock, "KEY", tmp_path / "owner.key")
     app = __import__("fastapi").FastAPI()

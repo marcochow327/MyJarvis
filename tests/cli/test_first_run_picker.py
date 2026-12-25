@@ -6,10 +6,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from ultron.cli._first_run import check_and_route
-from ultron.cli.chat_cmd import chat as chat_cmd
-from ultron.cli.init_cmd import init as init_cmd
-from ultron.core import config as _cfg
+from myjarvis.cli._first_run import check_and_route
+from myjarvis.cli.chat_cmd import chat as chat_cmd
+from myjarvis.cli.init_cmd import init as init_cmd
+from myjarvis.core import config as _cfg
 
 
 @pytest.fixture()

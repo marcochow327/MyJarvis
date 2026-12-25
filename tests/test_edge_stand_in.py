@@ -4,7 +4,7 @@ import pytest
 
 pytest.importorskip("uiautomation")
 
-from ultron.server import browser_control, desktop_control  # noqa: E402
+from myjarvis.server import browser_control, desktop_control  # noqa: E402
 
 
 @pytest.mark.parametrize(

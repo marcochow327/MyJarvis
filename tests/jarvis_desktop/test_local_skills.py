@@ -7,16 +7,16 @@ import unittest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from ultron.core.events import EventBus
-from ultron.core.types import ToolResult
-from ultron.jarvis_desktop.command_router import CommandRouter
-from ultron.jarvis_desktop.router import router
-from ultron.jarvis_desktop.security import SESSION_TOKEN
-from ultron.jarvis_desktop.skills_runtime import MyJarvisSkillRuntime
-from ultron.skills.executor import SkillExecutor
-from ultron.skills.loader import discover_skills, get_bundled_skills_dir
-from ultron.skills.types import SkillManifest, SkillStep
-from ultron.tools._stubs import BaseTool, ToolExecutor, ToolSpec
+from myjarvis.core.events import EventBus
+from myjarvis.core.types import ToolResult
+from myjarvis.jarvis_desktop.command_router import CommandRouter
+from myjarvis.jarvis_desktop.router import router
+from myjarvis.jarvis_desktop.security import SESSION_TOKEN
+from myjarvis.jarvis_desktop.skills_runtime import MyJarvisSkillRuntime
+from myjarvis.skills.executor import SkillExecutor
+from myjarvis.skills.loader import discover_skills, get_bundled_skills_dir
+from myjarvis.skills.types import SkillManifest, SkillStep
+from myjarvis.tools._stubs import BaseTool, ToolExecutor, ToolSpec
 
 
 class _SlowTool(BaseTool):

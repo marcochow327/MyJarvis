@@ -1,6 +1,6 @@
 import numpy as np
 
-from ultron import voice_id
+from myjarvis import voice_id
 
 
 def test_features_and_pass_through_when_off(tmp_path, monkeypatch):
@@ -31,7 +31,7 @@ def test_voice_routes_and_forget_command(tmp_path, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from ultron.server import ultron_brain
+    from myjarvis.server import ultron_brain
 
     monkeypatch.setattr(voice_id, "PRINT", tmp_path / "owner.npy")
     monkeypatch.setattr(voice_id, "ensure_model", lambda: True)
@@ -73,7 +73,7 @@ def test_voice_check_takes_raw_pcm(tmp_path, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from ultron.server import ultron_brain
+    from myjarvis.server import ultron_brain
 
     monkeypatch.setattr(voice_id, "PRINT", tmp_path / "owner.npy")
     voice_id._owner.cache_clear()
@@ -99,7 +99,7 @@ def test_short_clip_cannot_answer_a_pending_yes(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from ultron.server import ultron_brain
+    from myjarvis.server import ultron_brain
 
     monkeypatch.setattr(voice_id, "active", lambda: True)
     monkeypatch.setattr(voice_id, "score", lambda clip: None)  # too short to judge
@@ -134,7 +134,7 @@ def test_voice_check_stops_reading_when_upload_exceeds_limit(monkeypatch):
     import pytest
     from fastapi import HTTPException
 
-    from ultron.server import ultron_brain
+    from myjarvis.server import ultron_brain
 
     monkeypatch.setattr(voice_id, "active", lambda: True)
 
@@ -203,8 +203,8 @@ def test_desktop_asks_the_server_so_a_short_yes_cant_answer_a_pending_action(
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from ultron import ultron_desktop
-    from ultron.server import ultron_brain
+    from myjarvis import ultron_desktop
+    from myjarvis.server import ultron_brain
 
     monkeypatch.setattr(voice_id, "active", lambda: True)
     monkeypatch.setattr(voice_id, "score", lambda clip: None)  # too short to judge
@@ -240,7 +240,7 @@ def test_server_wont_run_a_spoken_yes_without_a_matching_owner_check(monkeypatch
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from ultron.server import ultron_brain
+    from myjarvis.server import ultron_brain
 
     monkeypatch.setattr(voice_id, "active", lambda: True)
     monkeypatch.setattr(voice_id, "score", lambda clip: 0.5)  # judged: the owner
@@ -323,7 +323,7 @@ def test_desktop_drops_a_heard_command_that_is_not_the_owners(monkeypatch):
     import threading
     from types import SimpleNamespace
 
-    from ultron import ultron_desktop
+    from myjarvis import ultron_desktop
 
     asked = threading.Event()
     app = SimpleNamespace(

@@ -2,7 +2,7 @@ import base64
 
 import pytest
 
-from ultron.server import ultron_brain, vision_mode
+from myjarvis.server import ultron_brain, vision_mode
 
 JPEG = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff\xe0fake").decode()
 
@@ -89,7 +89,7 @@ def test_hud_reports_the_floating_window():
 def test_a_failed_vision_model_is_skipped_for_a_while(monkeypatch):
     import httpx
 
-    from ultron.server import cloud_router
+    from myjarvis.server import cloud_router
 
     tried = []
 

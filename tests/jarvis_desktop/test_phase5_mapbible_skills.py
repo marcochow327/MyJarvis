@@ -5,9 +5,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ultron.jarvis_desktop.blender_character_skill import create_character_glb
-from ultron.jarvis_desktop.constraints import detect_blender
-from ultron.jarvis_desktop.mapbible_skills import (
+from myjarvis.jarvis_desktop.blender_character_skill import create_character_glb
+from myjarvis.jarvis_desktop.constraints import detect_blender
+from myjarvis.jarvis_desktop.mapbible_skills import (
     GameMapSpec,
     audit_mapbible_level,
     check_character_in_map_scale,
@@ -72,7 +72,7 @@ class Phase5MapBibleTests(unittest.TestCase):
             self.assertEqual(d_bad["error_code"], "forbidden_drive")
 
             target_dir = root / "mapbible_target"
-            with mock.patch("ultron.jarvis_desktop.mapbible_skills.check_access", return_value=(True, "ok")):
+            with mock.patch("myjarvis.jarvis_desktop.mapbible_skills.check_access", return_value=(True, "ok")):
                 preview = plan_or_execute_mapbible_handoff(m_res["manifest_path"], target_dir, approved=False)
                 self.assertEqual(preview["status"], "confirm_required")
                 self.assertFalse(target_dir.exists())

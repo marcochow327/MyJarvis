@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from ultron import first_run
-from ultron.server.ultron_brain import PROVIDERS
+from myjarvis import first_run
+from myjarvis.server.ultron_brain import PROVIDERS
 
 # The real ones: the autouse fixture below replaces them with fakes in every test.
 REAL_CHECK_KEY = first_run.check_key

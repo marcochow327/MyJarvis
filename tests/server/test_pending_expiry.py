@@ -8,7 +8,7 @@ import pytest
 
 pytest.importorskip("fastapi")
 
-from ultron.server import assistant_tools, ultron_brain  # noqa: E402
+from myjarvis.server import assistant_tools, ultron_brain  # noqa: E402
 
 
 @pytest.fixture

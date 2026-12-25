@@ -4,17 +4,17 @@ from __future__ import annotations
 
 import pytest
 
-from ultron.core.events import EventBus, EventType
-from ultron.core.types import ToolResult
-from ultron.mcp.protocol import (
+from myjarvis.core.events import EventBus, EventType
+from myjarvis.core.types import ToolResult
+from myjarvis.mcp.protocol import (
     INVALID_PARAMS,
     METHOD_NOT_FOUND,
     MCPRequest,
 )
-from ultron.mcp.server import MCPServer
-from ultron.tools._stubs import BaseTool, ToolSpec
-from ultron.tools.calculator import CalculatorTool
-from ultron.tools.think import ThinkTool
+from myjarvis.mcp.server import MCPServer
+from myjarvis.tools._stubs import BaseTool, ToolSpec
+from myjarvis.tools.calculator import CalculatorTool
+from myjarvis.tools.think import ThinkTool
 
 
 class _ProbeTool(BaseTool):

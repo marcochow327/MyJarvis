@@ -7,7 +7,7 @@ import types
 
 import pytest
 
-ultron_desktop = pytest.importorskip("ultron.ultron_desktop")
+ultron_desktop = pytest.importorskip("myjarvis.ultron_desktop")
 
 
 def _run_app(

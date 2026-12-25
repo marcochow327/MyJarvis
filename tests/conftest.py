@@ -32,9 +32,9 @@ os.environ["OPENJARVIS_HOME"] = str(_TEST_HOME)
 # it before config.py and its import-time constants are initialized.
 os.environ.pop("OPENJARVIS_CONFIG", None)
 
-from ultron.core.config import GpuInfo, HardwareInfo, load_config  # noqa: E402
-from ultron.core.events import EventBus, reset_event_bus  # noqa: E402
-from ultron.core.registry import (  # noqa: E402
+from myjarvis.core.config import GpuInfo, HardwareInfo, load_config  # noqa: E402
+from myjarvis.core.events import EventBus, reset_event_bus  # noqa: E402
+from myjarvis.core.registry import (  # noqa: E402
     AgentRegistry,
     BenchmarkRegistry,
     ChannelRegistry,
@@ -387,7 +387,7 @@ def _testclient_is_local():
     """TestClient sends Host: testserver; treat it as this PC so the phone-pairing
     guard only bites in tests that send a phone's Host on purpose. Not via
     monkeypatch: some fixtures call monkeypatch.undo() mid-test."""
-    from ultron import phone_link
+    from myjarvis import phone_link
 
     phone_link.LOCAL_HOSTS.add("testserver")
     yield
@@ -398,10 +398,10 @@ def _testclient_is_local():
 def _reset_omniroute_cooldown():
     """Clear ultron_brain's dead-OmniRoute cooldown between tests so an
     unmocked ConnectError in one test never skips OmniRoute in a later test."""
-    mod = sys.modules.get("ultron.server.ultron_brain")
+    mod = sys.modules.get("myjarvis.server.ultron_brain")
     if mod is not None:
         mod._OMNIROUTE_DOWN_UNTIL = 0.0
     yield
-    mod = sys.modules.get("ultron.server.ultron_brain")
+    mod = sys.modules.get("myjarvis.server.ultron_brain")
     if mod is not None:
         mod._OMNIROUTE_DOWN_UNTIL = 0.0

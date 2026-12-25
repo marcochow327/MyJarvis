@@ -25,9 +25,15 @@ settings_path = "C:/Users/Marco/AppData/Local/LocModelData/settings.json"
 engine_json_path = "C:/Users/Marco/AppData/Local/LocModelData/engines/engine.json"
 models_dir = "E:/AI-Models"
 llama_server_port = 8686
-ctx_size = 4096
+ctx_size = 8192
 flash_attn = "on"
 kv_cache_type = "q8_0"
+jinja = true
+cache_reuse = 256
+tool_calling = true
+tool_top_k = 6
+qwen_fast_no_think = true
+fast_direct_reply = true
 forbidden_drives = ["D:"]
 
 [ollama]
@@ -91,3 +97,9 @@ default_timeout_seconds = 120
 [local_docs]
 db_path = "~/.openjarvis/local_docs.db"
 max_file_mb = 5
+
+[auto_route]
+enabled = true
+default_local_model_id = "locmodel:image/common/Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+fast_model_id = "locmodel:image/common/Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+strong_model_id = "cloud:gemini"

@@ -4,15 +4,15 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-from ultron.agents._stubs import (
+from myjarvis.agents._stubs import (
     AgentContext,
     AgentResult,
     BaseAgent,
     ToolUsingAgent,
 )
-from ultron.core.events import EventBus, EventType
-from ultron.core.types import Conversation, Message, Role, ToolCall, ToolResult
-from ultron.tools._stubs import BaseTool, ToolSpec
+from myjarvis.core.events import EventBus, EventType
+from myjarvis.core.types import Conversation, Message, Role, ToolCall, ToolResult
+from myjarvis.tools._stubs import BaseTool, ToolSpec
 
 # ---------------------------------------------------------------------------
 # Concrete subclass for testing
@@ -163,11 +163,11 @@ class TestBuildMessages:
         assert messages[1].role == Role.USER
 
     def test_empty_config_default_no_system_message(self, monkeypatch):
-        from ultron.core.config import UltronConfig
+        from myjarvis.core.config import UltronConfig
 
         empty_cfg = UltronConfig()
         empty_cfg.agent.default_system_prompt = ""
-        monkeypatch.setattr("ultron.agents._stubs.load_config", lambda: empty_cfg)
+        monkeypatch.setattr("myjarvis.agents._stubs.load_config", lambda: empty_cfg)
 
         engine = MagicMock()
         agent = _ConcreteAgent(engine, "m")

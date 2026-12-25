@@ -4,19 +4,19 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-from ultron.agents._stubs import AgentResult, ToolUsingAgent
-from ultron.core.config import (
+from myjarvis.agents._stubs import AgentResult, ToolUsingAgent
+from myjarvis.core.config import (
     CapabilitiesConfig,
     SecurityConfig,
     UltronConfig,
 )
-from ultron.core.events import EventBus
-from ultron.core.registry import AgentRegistry
-from ultron.core.types import ToolCall
-from ultron.security import setup_security
-from ultron.security.capabilities import CapabilityPolicy
-from ultron.system import UltronSystem
-from ultron.tools.repl import ReplTool
+from myjarvis.core.events import EventBus
+from myjarvis.core.registry import AgentRegistry
+from myjarvis.core.types import ToolCall
+from myjarvis.security import setup_security
+from myjarvis.security.capabilities import CapabilityPolicy
+from myjarvis.system import UltronSystem
+from myjarvis.tools.repl import ReplTool
 
 
 class _ConcreteAgent(ToolUsingAgent):
@@ -142,7 +142,7 @@ class TestCapabilityPolicyReachesExecutor:
     def test_cli_ask_propagates_runtime_identity_and_limiter(self, monkeypatch) -> None:
         import importlib
 
-        ask_module = importlib.import_module("ultron.cli.ask")
+        ask_module = importlib.import_module("myjarvis.cli.ask")
 
         key = "restricted-cli-ask-agent"
         AgentRegistry.register_value(key, _CallingAgent)
@@ -155,7 +155,7 @@ class TestCapabilityPolicyReachesExecutor:
         config.agent.context_from_memory = False
         monkeypatch.setattr(ask_module, "_build_tools", lambda *args: [repl])
         monkeypatch.setattr(
-            "ultron.mcp.loader.load_mcp_tools_from_config",
+            "myjarvis.mcp.loader.load_mcp_tools_from_config",
             lambda *args, **kwargs: ([], []),
         )
 

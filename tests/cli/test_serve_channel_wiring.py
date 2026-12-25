@@ -8,11 +8,11 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-from ultron.channels._stubs import ChannelMessage
-from ultron.core.config import UltronConfig
-from ultron.core.events import EventBus
-from ultron.sessions.session import SessionStore
-from ultron.system import UltronSystem
+from myjarvis.channels._stubs import ChannelMessage
+from myjarvis.core.config import UltronConfig
+from myjarvis.core.events import EventBus
+from myjarvis.sessions.session import SessionStore
+from myjarvis.system import UltronSystem
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -291,7 +291,7 @@ class TestChannelToolLoading:
 
     def test_tool_using_agent_receives_tools(self, tmp_path):
         """UltronSystem built with a tool list passes tools to the agent via ask()."""
-        from ultron.tools._stubs import BaseTool, ToolSpec
+        from myjarvis.tools._stubs import BaseTool, ToolSpec
 
         # Minimal fake tool
         class _FakeTool(BaseTool):

@@ -5,10 +5,10 @@ from __future__ import annotations
 import uuid
 from typing import Any, Dict, List, Optional
 
-from ultron.core.events import EventBus, EventType
-from ultron.core.registry import MemoryRegistry
-from ultron.tools.storage._stubs import MemoryBackend, RetrievalResult
-from ultron.tools.storage.hybrid import (
+from myjarvis.core.events import EventBus, EventType
+from myjarvis.core.registry import MemoryRegistry
+from myjarvis.tools.storage._stubs import MemoryBackend, RetrievalResult
+from myjarvis.tools.storage.hybrid import (
     HybridMemory,
     reciprocal_rank_fusion,
 )
@@ -194,7 +194,7 @@ def test_clear_both():
 def test_event_bus_store():
     bus = EventBus(record_history=True)
     hybrid = _make_hybrid()
-    import ultron.tools.storage.hybrid as mod
+    import myjarvis.tools.storage.hybrid as mod
 
     original = mod.get_event_bus
     mod.get_event_bus = lambda: bus
@@ -211,7 +211,7 @@ def test_event_bus_retrieve():
     bus = EventBus(record_history=True)
     hybrid = _make_hybrid()
     hybrid.store("retrievable content here")
-    import ultron.tools.storage.hybrid as mod
+    import myjarvis.tools.storage.hybrid as mod
 
     original = mod.get_event_bus
     mod.get_event_bus = lambda: bus

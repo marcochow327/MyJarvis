@@ -8,9 +8,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ultron.jarvis_desktop.brag_skill import check_brag_environment, create_brag_launch_plan
-from ultron.jarvis_desktop.skills_runtime import MyJarvisSkillRuntime
-from ultron.jarvis_desktop.video_cutting_skill import (
+from myjarvis.jarvis_desktop.brag_skill import check_brag_environment, create_brag_launch_plan
+from myjarvis.jarvis_desktop.skills_runtime import MyJarvisSkillRuntime
+from myjarvis.jarvis_desktop.video_cutting_skill import (
     concat_videos,
     extract_video_frames,
     find_ffmpeg_binary,

@@ -1,0 +1,21 @@
+[skill]
+name = "local-screen-inspect"
+description = "Capture the current desktop screen locally for visual inspection with Qwen3VL or Gemini Vision (read-only, offline)."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "read_only"
+timeout_seconds = 15.0
+offline_ready = true
+tags = ["offline", "screen", "vision", "system"]
+
+[skill.input_schema]
+type = "object"
+
+[skill.input_schema.properties.note]
+type = "string"
+default = ""
+
+[[skill.steps]]
+tool_name = "local_screen_inspect"
+arguments_template = '{"note": "{note}"}'
+output_key = "screen"

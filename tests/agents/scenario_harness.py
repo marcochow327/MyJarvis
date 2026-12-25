@@ -6,10 +6,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from tests.agents.fake_engine import FakeEngine
-from ultron.agents.executor import AgentExecutor
-from ultron.agents.manager import AgentManager
-from ultron.agents.scheduler import AgentScheduler
-from ultron.core.events import EventBus
+from myjarvis.agents.executor import AgentExecutor
+from myjarvis.agents.manager import AgentManager
+from myjarvis.agents.scheduler import AgentScheduler
+from myjarvis.core.events import EventBus
 
 
 @dataclass(slots=True)

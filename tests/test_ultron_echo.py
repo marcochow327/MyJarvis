@@ -1,4 +1,4 @@
-from ultron.ultron_desktop import is_echo
+from myjarvis.ultron_desktop import is_echo
 
 SAID = [
     "I am Ultron, an Artificial Intelligence created by your creator.",
@@ -19,7 +19,7 @@ def test_the_user_still_gets_through():
 
 
 def test_talking_over_ultron_interrupts_it():
-    from ultron.ultron_desktop import is_barge_in
+    from myjarvis.ultron_desktop import is_barge_in
 
     assert is_barge_in("wait, open chrome instead", SAID)
     assert is_barge_in("stop talking please", SAID)

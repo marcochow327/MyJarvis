@@ -8,16 +8,16 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from ultron.jarvis_desktop.command_router import CommandRouter
-from ultron.jarvis_desktop.offline_autonomy import (
+from myjarvis.jarvis_desktop.command_router import CommandRouter
+from myjarvis.jarvis_desktop.offline_autonomy import (
     OfflineTaskBudget,
     execute_offline_workflow,
     plan_offline_workflow,
     read_autonomy_audit,
 )
-from ultron.jarvis_desktop.router import router
-from ultron.jarvis_desktop.security import SESSION_TOKEN
-from ultron.jarvis_desktop.skills_runtime import MyJarvisSkillRuntime
+from myjarvis.jarvis_desktop.router import router
+from myjarvis.jarvis_desktop.security import SESSION_TOKEN
+from myjarvis.jarvis_desktop.skills_runtime import MyJarvisSkillRuntime
 
 
 class Off10AutonomyTests(unittest.TestCase):

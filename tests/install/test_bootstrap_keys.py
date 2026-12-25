@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from ultron.cli import _bootstrap
+from myjarvis.cli import _bootstrap
 
 ALL_KEYS = (
     "OPENROUTER_API_KEY",

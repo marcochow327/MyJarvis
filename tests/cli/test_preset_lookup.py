@@ -15,7 +15,7 @@ import click
 import pytest
 from click.testing import CliRunner
 
-from ultron.cli import _presets, cli
+from myjarvis.cli import _presets, cli
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -96,9 +96,9 @@ def test_init_lists_every_search_path_when_preset_is_missing(
     _redirect(monkeypatch, tmp_path / "pkg", tmp_path / "src")
     config_dir = tmp_path / ".openjarvis"
     with (
-        mock.patch("ultron.cli.init_cmd.DEFAULT_CONFIG_DIR", config_dir),
+        mock.patch("myjarvis.cli.init_cmd.DEFAULT_CONFIG_DIR", config_dir),
         mock.patch(
-            "ultron.cli.init_cmd.DEFAULT_CONFIG_PATH", config_dir / "config.toml"
+            "myjarvis.cli.init_cmd.DEFAULT_CONFIG_PATH", config_dir / "config.toml"
         ),
     ):
         result = CliRunner().invoke(cli, ["init", "--preset", "chat-simple"])

@@ -8,16 +8,16 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-import ultron.agents  # noqa: F401 -- trigger registration
-from ultron.agents._stubs import AgentResult
-from ultron.agents.claude_code import (
+import myjarvis.agents  # noqa: F401 -- trigger registration
+from myjarvis.agents._stubs import AgentResult
+from myjarvis.agents.claude_code import (
     _OUTPUT_END,
     _OUTPUT_START,
     _RUNNER_SRC,
     ClaudeCodeAgent,
 )
-from ultron.core.events import EventBus, EventType
-from ultron.core.registry import AgentRegistry
+from myjarvis.core.events import EventBus, EventType
+from myjarvis.core.registry import AgentRegistry
 
 # ---------------------------------------------------------------------------
 # Helpers

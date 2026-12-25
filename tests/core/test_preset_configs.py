@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from ultron.core.config import UltronConfig, load_config
+from myjarvis.core.config import UltronConfig, load_config
 
 PRESETS_DIR = Path(__file__).resolve().parents[2] / "configs" / "ultron" / "examples"
 

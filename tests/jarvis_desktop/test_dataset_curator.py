@@ -7,12 +7,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ultron.jarvis_desktop.dataset_curator import (
+from myjarvis.jarvis_desktop.dataset_curator import (
     DATASET_SCHEMA_VERSION,
     validate_dataset_jsonl,
     validate_records,
 )
-from ultron.jarvis_desktop.skills_runtime import MyJarvisSkillRuntime
+from myjarvis.jarvis_desktop.skills_runtime import MyJarvisSkillRuntime
 
 
 def _valid_record(rec_id: str = "ex-001", **overrides) -> dict:

@@ -9,10 +9,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from ultron.channels._stubs import ChannelMessage, ChannelStatus
-from ultron.channels.whatsapp_baileys import WhatsAppBaileysChannel
-from ultron.core.events import EventBus, EventType
-from ultron.core.registry import ChannelRegistry
+from myjarvis.channels._stubs import ChannelMessage, ChannelStatus
+from myjarvis.channels.whatsapp_baileys import WhatsAppBaileysChannel
+from myjarvis.core.events import EventBus, EventType
+from myjarvis.core.registry import ChannelRegistry
 
 
 @pytest.fixture(autouse=True)
@@ -79,7 +79,7 @@ class TestEnsureBridge:
         ch._runtime_dir = tmp_path
         with (
             patch("shutil.which", side_effect=lambda name: f"C:/node/{name}"),
-            patch("ultron.channels.whatsapp_baileys.os") as fake_os,
+            patch("myjarvis.channels.whatsapp_baileys.os") as fake_os,
             patch("subprocess.run") as run,
             pytest.raises(RuntimeError, match="Bridge entry point"),
         ):

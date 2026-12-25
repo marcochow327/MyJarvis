@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from ultron.evals.core.types import MetricStats, RunSummary
-from ultron.learning.optimize.optimizer import compute_pareto_frontier
-from ultron.learning.optimize.types import (
+from myjarvis.evals.core.types import MetricStats, RunSummary
+from myjarvis.learning.optimize.optimizer import compute_pareto_frontier
+from myjarvis.learning.optimize.types import (
     ObjectiveSpec,
     TrialConfig,
     TrialResult,

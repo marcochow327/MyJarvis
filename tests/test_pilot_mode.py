@@ -4,7 +4,7 @@ import sys
 import types
 
 from tests.desktop_fakes import fake_desktop_control
-from ultron.server import pilot_mode as p
+from myjarvis.server import pilot_mode as p
 
 
 def test_parse_commands():
@@ -67,7 +67,7 @@ def test_runs_each_line_and_looks_again_after_open(monkeypatch):
 
 
 def test_a_risky_click_waits_for_yes(monkeypatch):
-    from ultron.server import ultron_brain
+    from myjarvis.server import ultron_brain
 
     ultron_brain._DRAFTS["t"] = {"kind": "pc", "say": "Say yes to click Delete."}
     calls, run_tool = _setup(
@@ -133,7 +133,7 @@ def test_the_model_sees_names_not_numbers():
 
 
 def test_open_reuses_an_open_app_and_tab(monkeypatch):
-    from ultron.server import pc_control
+    from myjarvis.server import pc_control
 
     focused = []
     monkeypatch.setattr(
@@ -141,7 +141,7 @@ def test_open_reuses_an_open_app_and_tab(monkeypatch):
     )
     monkeypatch.setitem(
         sys.modules,
-        "ultron.server.desktop_control",
+        "myjarvis.server.desktop_control",
         types.SimpleNamespace(focus=focused.append),
     )
     out = pc_control.run("open_app", {"name": "Calculator"}, "open calculator")
@@ -184,7 +184,7 @@ def test_no_command_is_never_reported_as_done(monkeypatch):
 
 
 def test_open_app_understands_edge_browser(monkeypatch):
-    from ultron.server import pc_control
+    from myjarvis.server import pc_control
 
     asked = []
     monkeypatch.setattr(pc_control, "_running", lambda app: asked.append(app))
@@ -211,7 +211,7 @@ def test_a_quote_that_never_closes_types_nothing():
 
 
 def test_says_why_the_brain_failed(monkeypatch):
-    from ultron.server import ultron_brain
+    from myjarvis.server import ultron_brain
 
     _, run_tool = _setup(monkeypatch, [])
 

@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from ultron.mcp.protocol import MCPRequest
-from ultron.mcp.server import MCPServer
-from ultron.tools.calculator import CalculatorTool
-from ultron.tools.think import ThinkTool
+from myjarvis.mcp.protocol import MCPRequest
+from myjarvis.mcp.server import MCPServer
+from myjarvis.tools.calculator import CalculatorTool
+from myjarvis.tools.think import ThinkTool
 
 
 @pytest.fixture
@@ -112,7 +112,7 @@ class TestAutoDiscovery:
 
 class TestStorageToolAnnotations:
     def test_memory_store_destructive(self):
-        from ultron.tools.storage_tools import MemoryStoreTool
+        from myjarvis.tools.storage_tools import MemoryStoreTool
 
         server = MCPServer([MemoryStoreTool()])
         req = MCPRequest(method="tools/list", id=1)
@@ -122,7 +122,7 @@ class TestStorageToolAnnotations:
         assert tool["annotations"]["readOnlyHint"] is False
 
     def test_memory_retrieve_read_only(self):
-        from ultron.tools.storage_tools import MemoryRetrieveTool
+        from myjarvis.tools.storage_tools import MemoryRetrieveTool
 
         server = MCPServer([MemoryRetrieveTool()])
         req = MCPRequest(method="tools/list", id=1)

@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 import pytest
 
-from ultron.server import ultron_brain as b
+from myjarvis.server import ultron_brain as b
 
 
 @pytest.fixture(autouse=True)

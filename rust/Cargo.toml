@@ -1,23 +1,6 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/ultron-core",
-    "crates/ultron-engine",
-    "crates/ultron-agents",
-    "crates/ultron-tools",
-    "crates/ultron-learning",
-    "crates/ultron-telemetry",
-    "crates/ultron-traces",
-    "crates/ultron-security",
-    "crates/ultron-mcp",
-    "crates/ultron-python",
-    "crates/ultron-sessions",
-    "crates/ultron-workflow",
-    "crates/ultron-skills",
-    "crates/ultron-recipes",
-    "crates/ultron-templates",
-    "crates/ultron-a2a",
-    "crates/ultron-scheduler",
     "crates/ultron-3d",
 ]
 

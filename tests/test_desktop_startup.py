@@ -6,7 +6,7 @@ import logging
 
 import pytest
 
-ultron_desktop = pytest.importorskip("ultron.ultron_desktop")
+ultron_desktop = pytest.importorskip("myjarvis.ultron_desktop")
 
 
 class FakeProc:
@@ -53,7 +53,7 @@ def _spawned(state, word):
 
 def test_missing_omniroute_is_a_warning_not_a_crash(services, monkeypatch, caplog):
     monkeypatch.setattr(ultron_desktop, "_omniroute_cmd", lambda: None)
-    with caplog.at_level(logging.WARNING, logger="ultron.desktop"):
+    with caplog.at_level(logging.WARNING, logger="myjarvis.desktop"):
         problems = ultron_desktop.ensure_services()
     assert problems == ["No cloud brain set up: answering from the local model"]
     assert "OmniRoute isn't installed" in caplog.text
@@ -84,8 +84,8 @@ def test_omniroute_that_wont_launch_is_skipped(services, monkeypatch):
 
 def test_server_that_wont_launch_is_reported(services, monkeypatch, caplog):
     monkeypatch.setattr(ultron_desktop, "_uses_local_omniroute", lambda: False)
-    services["fail"] = "ultron.cli"
-    with caplog.at_level(logging.ERROR, logger="ultron.desktop"):
+    services["fail"] = "myjarvis.cli"
+    with caplog.at_level(logging.ERROR, logger="myjarvis.desktop"):
         problems = ultron_desktop.ensure_services()
     assert problems == ["The Ultron server didn't start"]
     assert "Could not start the Ultron server" in caplog.text
@@ -205,7 +205,7 @@ def test_boot_goes_online_and_says_what_is_missing(boot):
 
 def test_boot_without_a_server_stays_in_the_tray_and_says_why(boot, caplog):
     boot.update(problems=["The Ultron server didn't start"], server_up=False)
-    with caplog.at_level(logging.ERROR, logger="ultron.desktop"):
+    with caplog.at_level(logging.ERROR, logger="myjarvis.desktop"):
         boot["run"]()
     app = boot["app"]
     assert app.states == ["starting", "failed"]

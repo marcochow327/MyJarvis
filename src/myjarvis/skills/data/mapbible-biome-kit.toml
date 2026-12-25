@@ -1,0 +1,35 @@
+[skill]
+name = "mapbible-biome-kit"
+description = "Build a themed MapBible biome prop kit .glb (with optional seamless PBR texture) and run glb-inspect QA (reversible, offline)."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "reversible"
+timeout_seconds = 120.0
+offline_ready = true
+tags = ["offline", "3d", "mapbible", "biome"]
+
+[skill.input_schema]
+type = "object"
+
+[skill.input_schema.properties.biome]
+type = "string"
+enum = ["urban", "forest", "desert", "ruins", "cyber", "interior", "coastal", "mountain"]
+default = "cyber"
+
+[skill.input_schema.properties.kit_name]
+type = "string"
+default = "cyber_prop_kit"
+
+[skill.input_schema.properties.backend]
+type = "string"
+enum = ["auto", "rust", "blender"]
+default = "auto"
+
+[skill.input_schema.properties.generate_texture]
+type = "boolean"
+default = false
+
+[[skill.steps]]
+tool_name = "mapbible_biome_kit"
+arguments_template = '{"biome": "{biome}", "kit_name": "{kit_name}", "backend": "{backend}"}'
+output_key = "biome_kit"

@@ -9,6 +9,27 @@ interface SkillsWorkspaceProps {
 }
 
 type SafetyFilter = 'all' | 'offline' | 'read_only' | 'reversible' | 'approval_gated';
+export type SkillCategory = 'all' | '3d' | 'image' | 'video' | 'docs' | 'system' | 'dev';
+
+export const SKILL_CATEGORIES: [SkillCategory, string][] = [
+  ['all', '全部'],
+  ['3d', '3D / MapBible'],
+  ['image', 'Image / LoRA'],
+  ['video', 'Video / Brag'],
+  ['docs', 'Docs / 記憶'],
+  ['system', 'System / GPU'],
+  ['dev', 'Dev / Code'],
+];
+
+export function classifySkillCategory(skill: SkillManifestItem): Exclude<SkillCategory, 'all'> {
+  const hay = `${skill.name} ${skill.tags.join(' ')}`.toLowerCase();
+  if (/(^|[\s_-])(3d|blender|glb|mapbible|biome|character|rig|lod|game-map)([\s_-]|$)/.test(hay)) return '3d';
+  if (/(^|[\s_-])(video|ffmpeg|brag|launch|animate)([\s_-]|$)/.test(hay)) return 'video';
+  if (/(^|[\s_-])(image|texture|pbr|lora|media)([\s_-]|$)/.test(hay)) return 'image';
+  if (/(^|[\s_-])(docs|doc|pdf|memory|search|notes|summarize|translate|knowledge|research|digest|meeting)([\s_-]|$)/.test(hay)) return 'docs';
+  if (/(^|[\s_-])(git|code|lint|test|security|dependency|data|workspace)([\s_-]|$)/.test(hay)) return 'dev';
+  return 'system';
+}
 
 const SAFETY_BADGE: Record<string, { label: string; cls: string }> = {
   read_only: { label: '唯讀', cls: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300' },
@@ -43,9 +64,11 @@ export function filterSkills(
   skills: SkillManifestItem[],
   query: string,
   safetyFilter: SafetyFilter,
+  category: SkillCategory = 'all',
 ): SkillManifestItem[] {
   const q = query.trim().toLowerCase();
   return skills.filter((s) => {
+    if (category !== 'all' && classifySkillCategory(s) !== category) return false;
     if (safetyFilter === 'offline' && !s.offline_ready) return false;
     if (
       (safetyFilter === 'read_only' || safetyFilter === 'reversible' || safetyFilter === 'approval_gated') &&
@@ -64,6 +87,7 @@ export function SkillsWorkspace({ privacyMode, onSendResultToChat }: SkillsWorks
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [query, setQuery] = useState('');
+  const [category, setCategory] = useState<SkillCategory>('all');
   const [safetyFilter, setSafetyFilter] = useState<SafetyFilter>('all');
   const [selectedName, setSelectedName] = useState<string>('');
   const [formValues, setFormValues] = useState<Record<string, unknown>>({});
@@ -104,7 +128,26 @@ export function SkillsWorkspace({ privacyMode, onSendResultToChat }: SkillsWorks
     void loadSkills();
   }, [loadSkills]);
 
-  const filtered = useMemo(() => filterSkills(skills, query, safetyFilter), [skills, query, safetyFilter]);
+  const categoryCounts = useMemo(() => {
+    const counts: Record<SkillCategory, number> = {
+      all: skills.length,
+      '3d': 0,
+      image: 0,
+      video: 0,
+      docs: 0,
+      system: 0,
+      dev: 0,
+    };
+    for (const s of skills) {
+      counts[classifySkillCategory(s)] += 1;
+    }
+    return counts;
+  }, [skills]);
+
+  const filtered = useMemo(
+    () => filterSkills(skills, query, safetyFilter, category),
+    [skills, query, safetyFilter, category],
+  );
   const selectedSkill = useMemo(
     () => skills.find((s) => s.name === selectedName) ?? filtered[0] ?? null,
     [skills, selectedName, filtered],
@@ -202,6 +245,23 @@ export function SkillsWorkspace({ privacyMode, onSendResultToChat }: SkillsWorks
           {loadError}
         </div>
       )}
+
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-800/80 pb-2">
+        {SKILL_CATEGORIES.map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setCategory(id)}
+            className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+              category === id
+                ? 'border-cyan-400 bg-cyan-500/20 text-cyan-100'
+                : 'border-slate-800 bg-slate-900/70 text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            {label} ({categoryCounts[id]})
+          </button>
+        ))}
+      </div>
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-[200px] flex-1">

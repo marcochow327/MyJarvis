@@ -3,7 +3,7 @@
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from ultron.server import ultron_brain as b
+from myjarvis.server import ultron_brain as b
 
 
 def test_the_switch_is_off_until_turned_on_and_is_remembered(tmp_path, monkeypatch):

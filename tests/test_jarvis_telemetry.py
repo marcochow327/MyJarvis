@@ -3,7 +3,7 @@ import sys
 import time
 from types import SimpleNamespace
 
-from ultron.jarvis_desktop.telemetry_hub import TelemetryHub
+from myjarvis.jarvis_desktop.telemetry_hub import TelemetryHub
 
 
 def test_gpu_metrics_use_nvml_on_each_sample(monkeypatch):
@@ -59,14 +59,14 @@ def test_nvml_failure_uses_rate_limited_fallback(monkeypatch):
 
 
 def test_sse_metrics_continue_at_200ms_during_other_events(tmp_path, monkeypatch):
-    import ultron.jarvis_desktop as desktop
-    from ultron.jarvis_desktop import config, memory_store, outcomes
+    import myjarvis.jarvis_desktop as desktop
+    from myjarvis.jarvis_desktop import config, memory_store, outcomes
 
     monkeypatch.setattr(config, "load_config", lambda: {"app": {}})
     monkeypatch.setattr(memory_store, "DEFAULT_DB_PATH", tmp_path / "memory.db")
     monkeypatch.setattr(outcomes, "DEFAULT_JOURNAL_DIR", tmp_path / "journal")
-    previously_loaded = "ultron.jarvis_desktop.router" in sys.modules
-    from ultron.jarvis_desktop import router
+    previously_loaded = "myjarvis.jarvis_desktop.router" in sys.modules
+    from myjarvis.jarvis_desktop import router
 
     monkeypatch.setattr(router, "_ensure_background_tasks", lambda: None)
     monkeypatch.setattr(router._TTS, "status", lambda: {})
@@ -104,6 +104,6 @@ def test_sse_metrics_continue_at_200ms_during_other_events(tmp_path, monkeypatch
     finally:
         if not previously_loaded:
             router._MEMORY._conn.close()
-            sys.modules.pop("ultron.jarvis_desktop.router", None)
+            sys.modules.pop("myjarvis.jarvis_desktop.router", None)
             if getattr(desktop, "router", None) is router:
                 del desktop.router

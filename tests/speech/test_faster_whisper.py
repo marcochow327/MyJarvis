@@ -4,8 +4,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from ultron.core.registry import SpeechRegistry
-from ultron.speech.faster_whisper import FasterWhisperBackend
+from myjarvis.core.registry import SpeechRegistry
+from myjarvis.speech.faster_whisper import FasterWhisperBackend
 
 
 @pytest.fixture(autouse=True)
@@ -22,7 +22,7 @@ def test_faster_whisper_backend_registers():
 
 def test_faster_whisper_transcribe():
     """Transcribe returns a TranscriptionResult."""
-    from ultron.speech._stubs import TranscriptionResult
+    from myjarvis.speech._stubs import TranscriptionResult
 
     mock_model = MagicMock()
     mock_segment = MagicMock()
@@ -39,10 +39,10 @@ def test_faster_whisper_transcribe():
     mock_model.transcribe.return_value = ([mock_segment], mock_info)
 
     with patch(
-        "ultron.speech.faster_whisper.WhisperModel",
+        "myjarvis.speech.faster_whisper.WhisperModel",
         return_value=mock_model,
     ):
-        from ultron.speech.faster_whisper import FasterWhisperBackend
+        from myjarvis.speech.faster_whisper import FasterWhisperBackend
 
         backend = FasterWhisperBackend(model_size="base", device="cpu")
         result = backend.transcribe(b"fake audio bytes")
@@ -80,7 +80,7 @@ def test_faster_whisper_transcribe_temp_file_reopenable_and_removed():
     mock_model.transcribe.side_effect = fake_transcribe
 
     with patch(
-        "ultron.speech.faster_whisper.WhisperModel",
+        "myjarvis.speech.faster_whisper.WhisperModel",
         return_value=mock_model,
     ):
         backend = FasterWhisperBackend(model_size="base", device="cpu")
@@ -104,7 +104,7 @@ def test_faster_whisper_transcribe_removes_temp_file_on_error():
     mock_model.transcribe.side_effect = fake_transcribe
 
     with patch(
-        "ultron.speech.faster_whisper.WhisperModel",
+        "myjarvis.speech.faster_whisper.WhisperModel",
         return_value=mock_model,
     ):
         backend = FasterWhisperBackend(model_size="base", device="cpu")
@@ -121,11 +121,11 @@ def test_faster_whisper_falls_back_from_unsupported_float16():
 
     with (
         patch(
-            "ultron.speech.faster_whisper.WhisperModel",
+            "myjarvis.speech.faster_whisper.WhisperModel",
             return_value=mock_model,
         ) as mock_whisper,
         patch(
-            "ultron.speech.faster_whisper.ctranslate2",
+            "myjarvis.speech.faster_whisper.ctranslate2",
             MagicMock(
                 get_supported_compute_types=MagicMock(return_value={"float32", "int8"})
             ),
@@ -142,7 +142,7 @@ def test_faster_whisper_falls_back_from_unsupported_float16():
 
 
 def test_faster_whisper_missing_dependency_hint_uses_desktop_extra():
-    with patch("ultron.speech.faster_whisper.WhisperModel", new=None):
+    with patch("myjarvis.speech.faster_whisper.WhisperModel", new=None):
         backend = FasterWhisperBackend()
 
         with pytest.raises(ImportError) as excinfo:
@@ -155,7 +155,7 @@ def test_faster_whisper_missing_dependency_hint_uses_desktop_extra():
 def test_faster_whisper_health_no_model():
     """Health returns False before model is loaded."""
     with patch(
-        "ultron.speech.faster_whisper.WhisperModel",
+        "myjarvis.speech.faster_whisper.WhisperModel",
         new=None,
     ):
         backend = FasterWhisperBackend()
@@ -165,7 +165,7 @@ def test_faster_whisper_health_no_model():
 
 def test_faster_whisper_health_captures_load_error():
     with patch(
-        "ultron.speech.faster_whisper.WhisperModel",
+        "myjarvis.speech.faster_whisper.WhisperModel",
         side_effect=RuntimeError("missing cublas64_12.dll"),
     ):
         backend = FasterWhisperBackend()
@@ -175,8 +175,8 @@ def test_faster_whisper_health_captures_load_error():
 
 def test_faster_whisper_supported_formats():
     """Backend supports standard audio formats."""
-    with patch("ultron.speech.faster_whisper.WhisperModel"):
-        from ultron.speech.faster_whisper import FasterWhisperBackend
+    with patch("myjarvis.speech.faster_whisper.WhisperModel"):
+        from myjarvis.speech.faster_whisper import FasterWhisperBackend
 
         backend = FasterWhisperBackend.__new__(FasterWhisperBackend)
         formats = backend.supported_formats()
@@ -190,8 +190,8 @@ def test_hotwords_reach_the_model_only_when_set(monkeypatch):
     mock_info = MagicMock(language="en", language_probability=0.9, duration=1.0)
     mock_model = MagicMock()
     mock_model.transcribe.return_value = ([], mock_info)
-    with patch("ultron.speech.faster_whisper.WhisperModel", return_value=mock_model):
-        from ultron.speech.faster_whisper import FasterWhisperBackend
+    with patch("myjarvis.speech.faster_whisper.WhisperModel", return_value=mock_model):
+        from myjarvis.speech.faster_whisper import FasterWhisperBackend
 
         backend = FasterWhisperBackend(model_size="base", device="cpu")
         monkeypatch.delenv("ULTRON_STT_HOTWORDS", raising=False)
@@ -218,7 +218,7 @@ def test_faster_whisper_falls_back_to_cpu_when_gpu_load_fails():
             )
         return mock_model
 
-    with patch("ultron.speech.faster_whisper.WhisperModel", side_effect=fake_whisper):
+    with patch("myjarvis.speech.faster_whisper.WhisperModel", side_effect=fake_whisper):
         backend = FasterWhisperBackend(model_size="base", device="cuda")
         assert backend._ensure_model() is mock_model
 
@@ -239,7 +239,7 @@ def test_faster_whisper_falls_back_to_cpu_when_transcribe_fails_on_gpu():
     cpu_model.transcribe.return_value = ([seg], mock_info)
 
     with patch(
-        "ultron.speech.faster_whisper.WhisperModel",
+        "myjarvis.speech.faster_whisper.WhisperModel",
         side_effect=lambda *a, **k: (
             gpu_model if k.get("device") != "cpu" else cpu_model
         ),
@@ -263,7 +263,7 @@ def test_a_broken_clip_keeps_the_gpu():
         "Failed to read audio file: Invalid data found when processing input"
     )
 
-    with patch("ultron.speech.faster_whisper.WhisperModel", return_value=gpu_model):
+    with patch("myjarvis.speech.faster_whisper.WhisperModel", return_value=gpu_model):
         backend = FasterWhisperBackend(model_size="base", device="cuda")
         with pytest.raises(RuntimeError, match="Invalid data"):
             backend.transcribe(b"fake audio bytes")
@@ -280,7 +280,7 @@ def test_a_gpu_transcribe_error_still_reports_if_the_cpu_retry_fails():
     cpu_model.transcribe.side_effect = RuntimeError("CPU decode also failed")
 
     with patch(
-        "ultron.speech.faster_whisper.WhisperModel",
+        "myjarvis.speech.faster_whisper.WhisperModel",
         side_effect=lambda *a, **k: (
             gpu_model if k.get("device") != "cpu" else cpu_model
         ),
@@ -294,7 +294,7 @@ def test_faster_whisper_does_not_retry_on_cpu_when_already_on_cpu():
     mock_model = MagicMock()
     mock_model.transcribe.side_effect = RuntimeError("decode failed")
 
-    with patch("ultron.speech.faster_whisper.WhisperModel", return_value=mock_model):
+    with patch("myjarvis.speech.faster_whisper.WhisperModel", return_value=mock_model):
         backend = FasterWhisperBackend(model_size="base", device="cpu")
         with pytest.raises(RuntimeError, match="decode failed"):
             backend.transcribe(b"fake audio bytes")

@@ -1,0 +1,32 @@
+[skill]
+name = "local-storyboard-chain"
+description = "Create a multi-shot local storyboard chain (1-4 shots) offline using LocModel image generation."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "reversible"
+timeout_seconds = 240.0
+offline_ready = true
+tags = ["offline", "media", "image", "video", "storyboard"]
+
+[skill.input_schema]
+type = "object"
+required = ["prompt"]
+
+[skill.input_schema.properties.prompt]
+type = "string"
+minLength = 1
+
+[skill.input_schema.properties.shots]
+type = "integer"
+minimum = 1
+maximum = 4
+default = 2
+
+[skill.input_schema.properties.preset]
+type = "string"
+default = "concept_art"
+
+[[skill.steps]]
+tool_name = "local_storyboard_chain"
+arguments_template = '{"prompt": "{prompt}", "shots": {shots}, "preset": "{preset}"}'
+output_key = "storyboard"

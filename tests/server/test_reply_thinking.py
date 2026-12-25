@@ -9,8 +9,8 @@ pytest.importorskip("fastapi")
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from ultron.server import assistant_tools  # noqa: E402
-from ultron.server import ultron_brain as b  # noqa: E402
+from myjarvis.server import assistant_tools  # noqa: E402
+from myjarvis.server import ultron_brain as b  # noqa: E402
 
 MSGS = [{"role": "user", "content": "What's the capital of France?"}]
 

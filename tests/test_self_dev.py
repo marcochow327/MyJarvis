@@ -1,4 +1,4 @@
-from ultron.server import self_dev
+from myjarvis.server import self_dev
 
 
 def test_protected_files_are_refused():
@@ -6,12 +6,12 @@ def test_protected_files_are_refused():
         "AGENTS.md",
         "scripts/regress.py",
         ".github/workflows/ci.yml",
-        "src/ultron/server/self_dev.py",
+        "src/myjarvis/server/self_dev.py",
         "uv.lock",
         "frontend/package-lock.json",
     ):
         assert self_dev.PROTECTED.match(f), f
-    for f in ("src/ultron/ultron_voice.py", "tests/test_x.py", "frontend/src/App.tsx"):
+    for f in ("src/myjarvis/ultron_voice.py", "tests/test_x.py", "frontend/src/App.tsx"):
         assert not self_dev.PROTECTED.match(f), f
 
 
@@ -35,7 +35,7 @@ def test_only_the_users_own_go_starts_coding(monkeypatch):
 
 
 def _route(text):
-    from ultron.server import ultron_brain
+    from myjarvis.server import ultron_brain
 
     for pat, act in ultron_brain._INSTANT:
         if (m := pat.fullmatch(text)) and (out := act(m)) is not None:
@@ -44,7 +44,7 @@ def _route(text):
 
 
 def test_voice_phrases_reach_self_dev_and_restart():
-    from ultron.server import ultron_brain
+    from myjarvis.server import ultron_brain
 
     ask = "I want this feature inside of you: tell me my battery percentage"
     assert _route(ask) == ("self_dev", {"action": "start", "request": ask})
@@ -74,7 +74,7 @@ def test_test_yourself_runs_the_regression_check():
 
 
 def test_progress_is_real_and_ultron_knows_it(monkeypatch):
-    from ultron.server import ultron_brain
+    from myjarvis.server import ultron_brain
 
     self_dev._job.clear()
     self_dev._test.clear()
@@ -107,7 +107,7 @@ def test_asking_about_tests_lists_them_and_system_check_routes():
 
 
 def test_system_check_scores_and_never_reads_paths(monkeypatch):
-    from ultron.server import ultron_brain
+    from myjarvis.server import ultron_brain
 
     monkeypatch.setattr(
         ultron_brain,
@@ -160,7 +160,7 @@ def test_apply_needs_a_finished_job_and_the_users_word(monkeypatch):
 
 
 def test_server_drops_ultrons_own_voice_from_either_app():
-    from ultron.server import assistant_tools, ultron_brain
+    from myjarvis.server import assistant_tools, ultron_brain
 
     assistant_tools._SAID.clear()
     assistant_tools.remember_said(

@@ -546,7 +546,10 @@ export function JarvisWorkspacePage() {
     ]);
 
     try {
-      const history = messages.slice(-8).map((m) => ({ role: m.role, content: m.text }));
+      const history = messages
+        .filter((m) => m.text.trim().length > 0)
+        .slice(-16)
+        .map((m) => ({ role: m.role, content: m.text }));
       const r = await jarvisFetch('/api/jarvis/chat/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -593,7 +596,13 @@ export function JarvisWorkspacePage() {
             } catch {
               continue;
             }
-            if (currentEv === 'delta' && payload.delta) {
+            if (currentEv === 'tool_start') {
+              const sks = Array.isArray(payload.skills) ? payload.skills.join(', ') : '';
+              setPlannedText(sks ? `執行本機技能：${sks}...` : '執行本機技能中...');
+            } else if (currentEv === 'tool_done') {
+              const sks = Array.isArray(payload.skills) ? payload.skills.join(', ') : '';
+              setPlannedText(sks ? `已完成技能：${sks}，整理回覆中...` : '已完成技能，整理回覆中...');
+            } else if (currentEv === 'delta' && payload.delta) {
               setMessages((prev) =>
                 prev.map((m) => (m.id === streamMsgId ? { ...m, text: m.text + String(payload.delta) } : m)),
               );
@@ -1243,6 +1252,34 @@ export function JarvisWorkspacePage() {
                       >
                         <Volume2 className="h-3 w-3" />
                         朗讀
+                      </button>
+                      <button
+                        type="button"
+                        title="讚好（記錄為優質範例）"
+                        onClick={() => {
+                          void jarvisFetch('/api/jarvis/feedback', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ rating: 'up', prompt: '', reply: m.text, model: m.model || '' }),
+                          });
+                        }}
+                        className="rounded border border-slate-700 bg-slate-900/80 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300"
+                      >
+                        👍
+                      </button>
+                      <button
+                        type="button"
+                        title="需改進（記錄至本機訓練佇列）"
+                        onClick={() => {
+                          void jarvisFetch('/api/jarvis/feedback', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ rating: 'down', prompt: '', reply: m.text, model: m.model || '' }),
+                          });
+                        }}
+                        className="rounded border border-slate-700 bg-slate-900/80 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-rose-500/40 hover:text-rose-300"
+                      >
+                        👎
                       </button>
                       </>
                     )}

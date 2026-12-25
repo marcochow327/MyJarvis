@@ -6,8 +6,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from ultron import owner_lock
-from ultron.server import ultron_brain as brain
+from myjarvis import owner_lock
+from myjarvis.server import ultron_brain as brain
 
 URL = "/v1/ultron/tools"
 

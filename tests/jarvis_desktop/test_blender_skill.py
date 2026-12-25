@@ -7,13 +7,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ultron.jarvis_desktop.blender_skill import (
+from myjarvis.jarvis_desktop.blender_skill import (
     BlenderSceneSpec,
     PNG_SIGNATURE,
     resolve_safe_output_dir,
     run_blender_scene,
 )
-from ultron.jarvis_desktop.constraints import detect_blender
+from myjarvis.jarvis_desktop.constraints import detect_blender
 
 
 class BlenderSkillTests(unittest.TestCase):
@@ -45,12 +45,12 @@ class BlenderSkillTests(unittest.TestCase):
             existing = root / "scene1"
             existing.mkdir()
             (existing / "scene1.blend").write_bytes(b"old")
-            with patch("ultron.jarvis_desktop.blender_skill.check_access", return_value=(True, "ok")):
+            with patch("myjarvis.jarvis_desktop.blender_skill.check_access", return_value=(True, "ok")):
                 with self.assertRaises(FileExistsError):
                     resolve_safe_output_dir(str(existing), "scene1")
 
     def test_missing_blender_cancellation_and_process_failure(self) -> None:
-        with patch("ultron.jarvis_desktop.blender_skill.detect_blender", return_value={"installed": False, "error": "missing"}):
+        with patch("myjarvis.jarvis_desktop.blender_skill.detect_blender", return_value={"installed": False, "error": "missing"}):
             res = run_blender_scene({"template": "product_turntable"})
             self.assertFalse(res["ok"])
             self.assertEqual(res["error_code"], "blender_not_found")
@@ -71,8 +71,8 @@ class BlenderSkillTests(unittest.TestCase):
                 return ("", "render crash")
 
         with tempfile.TemporaryDirectory() as td, \
-             patch("ultron.jarvis_desktop.blender_skill.detect_blender", return_value={"installed": True, "executable": "blender.exe", "version": "5.3.0"}), \
-             patch("ultron.jarvis_desktop.blender_skill.subprocess.Popen", return_value=_FakeProc()):
+             patch("myjarvis.jarvis_desktop.blender_skill.detect_blender", return_value={"installed": True, "executable": "blender.exe", "version": "5.3.0"}), \
+             patch("myjarvis.jarvis_desktop.blender_skill.subprocess.Popen", return_value=_FakeProc()):
             res_fail = run_blender_scene({"template": "product_turntable"}, managed_root=Path(td))
             self.assertFalse(res_fail["ok"])
             self.assertEqual(res_fail["error_code"], "blender_process_failed")

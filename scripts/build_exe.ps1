@@ -1,7 +1,7 @@
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $PSScriptRoot
-$staticDir = Join-Path $root "src\ultron\server\static"
+$staticDir = Join-Path $root "src\myjarvis\server\static"
 
 $required = @(
     (Join-Path $staticDir "index.html"),

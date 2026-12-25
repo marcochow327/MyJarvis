@@ -6,11 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from ultron.evals.core.types import EvalRecord
-from ultron.learning.spec_search.external_adapter import (
+from myjarvis.evals.core.types import EvalRecord
+from myjarvis.learning.spec_search.external_adapter import (
     write_external_records_as_traces,
 )
-from ultron.traces.store import TraceStore
+from myjarvis.traces.store import TraceStore
 
 
 def _fake_records(n: int) -> list[EvalRecord]:

@@ -13,10 +13,10 @@ from unittest.mock import MagicMock
 import pytest
 from click.testing import CliRunner
 
-from ultron.evals.cli import main as cli_main
-from ultron.evals.core.runner import EvalRunner, _extract_continuous_score
-from ultron.evals.core.types import EvalRecord, RunConfig
-from ultron.evals.scorers.liveresearch import (
+from myjarvis.evals.cli import main as cli_main
+from myjarvis.evals.core.runner import EvalRunner, _extract_continuous_score
+from myjarvis.evals.core.types import EvalRecord, RunConfig
+from myjarvis.evals.scorers.liveresearch import (
     _escape_newlines_inside_strings,
     _parse_judge_response,
     _safe_json_loads,

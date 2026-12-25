@@ -38,7 +38,7 @@ internal static class MyJarvisLauncher
             return 1;
         }
 
-        var argParts = new List<string> { "-m", "ultron.jarvis_desktop" };
+        var argParts = new List<string> { "-m", "myjarvis.jarvis_desktop" };
         foreach (string a in args)
         {
             if (string.IsNullOrEmpty(a)) continue;

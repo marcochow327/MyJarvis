@@ -7,9 +7,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ultron.jarvis_desktop.gpu_lease import GpuLeaseManager
-from ultron.jarvis_desktop.skills_runtime import MyJarvisSkillRuntime
-from ultron.jarvis_desktop.telemetry_hub import TelemetryHub
+from myjarvis.jarvis_desktop.gpu_lease import GpuLeaseManager
+from myjarvis.jarvis_desktop.skills_runtime import MyJarvisSkillRuntime
+from myjarvis.jarvis_desktop.telemetry_hub import TelemetryHub
 
 
 class _FakeTelemetry:

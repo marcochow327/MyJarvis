@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from ultron.jarvis_desktop import hide_me
+from myjarvis.jarvis_desktop import hide_me
 
 
 def test_hide_me_status_defaults_to_us(tmp_path: Path, monkeypatch):

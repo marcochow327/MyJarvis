@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ultron.memory.extractor import FactExtractor
+from myjarvis.memory.extractor import FactExtractor
 
 
 class FakeEngine:

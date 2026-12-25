@@ -12,10 +12,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from tests.channels.channel_test_helpers import make_common_channel_tests
-from ultron.channels._stubs import ChannelStatus
-from ultron.channels.sendblue import SendBlueChannel
-from ultron.core.events import EventBus, EventType
-from ultron.core.registry import ChannelRegistry
+from myjarvis.channels._stubs import ChannelStatus
+from myjarvis.channels.sendblue import SendBlueChannel
+from myjarvis.core.events import EventBus, EventType
+from myjarvis.core.registry import ChannelRegistry
 
 
 @pytest.fixture(autouse=True)

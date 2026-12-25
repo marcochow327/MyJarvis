@@ -9,9 +9,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from ultron.analytics.client import AnalyticsClient
-from ultron.core.config import AnalyticsConfig, UltronConfig, load_config
-from ultron.server import analytics_routes
+from myjarvis.analytics.client import AnalyticsClient
+from myjarvis.core.config import AnalyticsConfig, UltronConfig, load_config
+from myjarvis.server import analytics_routes
 
 
 def test_missing_analytics_section_defaults_off(tmp_path: Path) -> None:

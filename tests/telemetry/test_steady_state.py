@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ultron.telemetry.steady_state import (
+from myjarvis.telemetry.steady_state import (
     SteadyStateConfig,
     SteadyStateDetector,
     SteadyStateResult,

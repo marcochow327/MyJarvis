@@ -5,9 +5,9 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from ultron.core.events import EventBus, EventType
-from ultron.core.types import StepType, Trace, TraceStep
-from ultron.traces.store import TraceStore
+from myjarvis.core.events import EventBus, EventType
+from myjarvis.core.types import StepType, Trace, TraceStep
+from myjarvis.traces.store import TraceStore
 
 
 def _make_trace(

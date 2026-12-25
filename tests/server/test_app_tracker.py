@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 
-from ultron.server import app_tracker
+from myjarvis.server import app_tracker
 
 
 @pytest.fixture

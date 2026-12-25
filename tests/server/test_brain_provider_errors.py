@@ -7,7 +7,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from ultron.server import assistant_tools, ultron_brain
+from myjarvis.server import assistant_tools, ultron_brain
 
 GOOGLE = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
 SIGNED = {"google": {"thought_signature": "abc"}}

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from ultron.core.config import resolve_mcp_servers
+from myjarvis.core.config import resolve_mcp_servers
 
 
 class TestResolveMcpServers:

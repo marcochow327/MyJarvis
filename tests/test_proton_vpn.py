@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from ultron.jarvis_desktop import proton_vpn
+from myjarvis.jarvis_desktop import proton_vpn
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows launcher discovery")
@@ -48,16 +48,16 @@ def test_routes_report_launch_status_and_errors(tmp_path, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    import ultron.jarvis_desktop as desktop
-    from ultron.jarvis_desktop import config, memory_store, outcomes
+    import myjarvis.jarvis_desktop as desktop
+    from myjarvis.jarvis_desktop import config, memory_store, outcomes
 
     monkeypatch.setattr(
         config, "load_config", lambda: {"app": {"state_file": str(tmp_path / "state")}}
     )
     monkeypatch.setattr(memory_store, "DEFAULT_DB_PATH", tmp_path / "memory.db")
     monkeypatch.setattr(outcomes, "DEFAULT_JOURNAL_DIR", tmp_path / "journal")
-    previously_loaded = "ultron.jarvis_desktop.router" in sys.modules
-    from ultron.jarvis_desktop import router
+    previously_loaded = "myjarvis.jarvis_desktop.router" in sys.modules
+    from myjarvis.jarvis_desktop import router
 
     try:
         app = FastAPI()
@@ -80,6 +80,6 @@ def test_routes_report_launch_status_and_errors(tmp_path, monkeypatch):
     finally:
         if not previously_loaded:
             router._MEMORY._conn.close()
-            sys.modules.pop("ultron.jarvis_desktop.router", None)
+            sys.modules.pop("myjarvis.jarvis_desktop.router", None)
             if getattr(desktop, "router", None) is router:
                 del desktop.router

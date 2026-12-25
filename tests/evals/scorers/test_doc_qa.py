@@ -1,7 +1,7 @@
 """Tests for the doc_qa scorer."""
 
-from ultron.evals.core.types import EvalRecord
-from ultron.evals.scorers.doc_qa import DocQAScorer
+from myjarvis.evals.core.types import EvalRecord
+from myjarvis.evals.scorers.doc_qa import DocQAScorer
 
 
 def _make_record(required_facts):

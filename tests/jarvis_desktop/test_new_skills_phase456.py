@@ -9,16 +9,16 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ultron.jarvis_desktop.blender_glb_skill import export_glb_with_blender, inspect_glb
-from ultron.jarvis_desktop.constraints import detect_blender
-from ultron.jarvis_desktop.gpu_lease import GpuLeaseManager
-from ultron.jarvis_desktop.local_media_skill import (
+from myjarvis.jarvis_desktop.blender_glb_skill import export_glb_with_blender, inspect_glb
+from myjarvis.jarvis_desktop.constraints import detect_blender
+from myjarvis.jarvis_desktop.gpu_lease import GpuLeaseManager
+from myjarvis.jarvis_desktop.local_media_skill import (
     PNG_SIGNATURE,
     discover_local_media_assets,
     generate_local_image,
 )
-from ultron.jarvis_desktop.mapbible_contract import validate_mapbible_bundle
-from ultron.jarvis_desktop.skills_runtime import MyJarvisSkillRuntime
+from myjarvis.jarvis_desktop.mapbible_contract import validate_mapbible_bundle
+from myjarvis.jarvis_desktop.skills_runtime import MyJarvisSkillRuntime
 
 
 def _write_minimal_glb(path: Path, *, with_uv: bool = True, tri_count: int = 2) -> None:
@@ -137,7 +137,7 @@ class NewSkillsPhase456Tests(unittest.TestCase):
                 return fake_proc
 
             mgr = GpuLeaseManager()
-            with mock.patch("ultron.jarvis_desktop.local_media_skill.subprocess.Popen", side_effect=_fake_popen):
+            with mock.patch("myjarvis.jarvis_desktop.local_media_skill.subprocess.Popen", side_effect=_fake_popen):
                 res = generate_local_image(
                     "neon cyberpunk alley",
                     preset="concept_art",

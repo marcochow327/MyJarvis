@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-from ultron.server import assistant_tools, pc_control
+from myjarvis.server import assistant_tools, pc_control
 
 
 def _mac(monkeypatch, tmp_path, *apps):
@@ -83,7 +83,7 @@ def test_mac_unknown_app_is_not_reported_as_opened(monkeypatch, tmp_path):
 def test_installed_apps_count_as_shortcuts_for_the_no_model_path(monkeypatch, tmp_path):
     # "open X" for a well-known app skips the model; on a Mac every installed app
     # counts as known.
-    from ultron.server import ultron_brain as b
+    from myjarvis.server import ultron_brain as b
 
     _mac(monkeypatch, tmp_path, "Spotify")
     ran = []

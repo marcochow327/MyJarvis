@@ -7,9 +7,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from ultron.core.config import UltronConfig
-from ultron.core.events import EventBus
-from ultron.system import SystemBuilder, UltronSystem
+from myjarvis.core.config import UltronConfig
+from myjarvis.core.events import EventBus
+from myjarvis.system import SystemBuilder, UltronSystem
 
 
 class TestUltronSystem:
@@ -52,9 +52,9 @@ class TestUltronSystem:
         assert system.rate_limiter is None
 
     def test_system_orchestrator_wires_direct_agent_security(self):
-        from ultron.agents._stubs import AgentContext, AgentResult, BaseAgent
-        from ultron.core.registry import AgentRegistry
-        from ultron.security.capabilities import CapabilityPolicy
+        from myjarvis.agents._stubs import AgentContext, AgentResult, BaseAgent
+        from myjarvis.core.registry import AgentRegistry
+        from myjarvis.security.capabilities import CapabilityPolicy
 
         class _Limiter:
             def __init__(self):
@@ -166,8 +166,8 @@ class TestUltronSystem:
 
     def test_ask_with_agent_override(self):
         """Passing agent= param should use that agent even if system has a default."""
-        from ultron.agents._stubs import AgentResult
-        from ultron.core.registry import AgentRegistry
+        from myjarvis.agents._stubs import AgentResult
+        from myjarvis.core.registry import AgentRegistry
 
         class TestAgent:
             agent_id = "test-system-agent"
@@ -361,7 +361,7 @@ class TestSystemBuilder:
         assert builder._traces is False
 
     def test_import_works(self):
-        from ultron.system import SystemBuilder, UltronSystem
+        from myjarvis.system import SystemBuilder, UltronSystem
 
         assert UltronSystem is not None
         assert SystemBuilder is not None
@@ -449,7 +449,7 @@ class TestSystemBuilderEngineInstance:
         config = UltronConfig()
         engine = self._fake_engine(healthy=False)
         builder = SystemBuilder(config).engine_instance(engine)
-        with patch("ultron.engine._discovery.get_engine") as mock_get_engine:
+        with patch("myjarvis.engine._discovery.get_engine") as mock_get_engine:
             with pytest.raises(RuntimeError, match="Refusing to fall back"):
                 builder._resolve_engine(config)
         mock_get_engine.assert_not_called()
@@ -458,7 +458,7 @@ class TestSystemBuilderEngineInstance:
         config = UltronConfig()
         engine = self._fake_engine(healthy=True)
         builder = SystemBuilder(config).engine_instance(engine, key="endpoint")
-        with patch("ultron.engine._discovery.get_engine") as mock_get_engine:
+        with patch("myjarvis.engine._discovery.get_engine") as mock_get_engine:
             resolved_engine, _ = builder._resolve_engine(config)
         assert resolved_engine is engine
         mock_get_engine.assert_not_called()

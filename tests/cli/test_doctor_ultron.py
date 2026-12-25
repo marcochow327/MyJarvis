@@ -5,8 +5,8 @@ import types
 
 import httpx
 
-from ultron.cli import doctor_cmd as d
-from ultron.server import ultron_brain as b
+from myjarvis.cli import doctor_cmd as d
+from myjarvis.server import ultron_brain as b
 
 
 def test_a_provider_with_and_without_its_key(monkeypatch):
@@ -15,7 +15,7 @@ def test_a_provider_with_and_without_its_key(monkeypatch):
     got = d._check_cloud_brain()
     assert got.status == "ok" and "made-up-key" not in got.message
     monkeypatch.delenv("GEMINI_API_KEY")
-    monkeypatch.setattr("ultron.server.cloud_router._load_keys", lambda: {})
+    monkeypatch.setattr("myjarvis.server.cloud_router._load_keys", lambda: {})
     got = d._check_cloud_brain()
     assert got.status == "warn" and got.message == "gemini: GEMINI_API_KEY is not set"
 
@@ -24,7 +24,7 @@ def test_a_provider_saved_only_in_the_key_file(monkeypatch):
     for name in ("ULTRON_PROVIDER", "ULTRON_BRAIN_MODEL", "NVIDIA_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     saved = {"ULTRON_PROVIDER": "nvidia", "NVIDIA_API_KEY": "made-up-key"}
-    monkeypatch.setattr("ultron.server.cloud_router._load_keys", lambda: saved)
+    monkeypatch.setattr("myjarvis.server.cloud_router._load_keys", lambda: saved)
     got = d._check_cloud_brain()
     assert got.status == "ok" and got.message.startswith("nvidia (")
     assert "made-up-key" not in got.message
@@ -42,7 +42,7 @@ def test_omniroute_up_and_down(monkeypatch):
     monkeypatch.delenv("OMNIROUTE_URL", raising=False)
     monkeypatch.delenv("OMNIROUTE_API_KEY", raising=False)
     monkeypatch.setattr(b, "OMNIROUTE", "http://127.0.0.1:20128")
-    monkeypatch.setattr("ultron.server.cloud_router._load_keys", lambda: {})
+    monkeypatch.setattr("myjarvis.server.cloud_router._load_keys", lambda: {})
 
     def answer(status):
         return lambda url, headers, timeout: types.SimpleNamespace(status_code=status)

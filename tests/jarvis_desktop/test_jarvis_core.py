@@ -11,17 +11,17 @@ from unittest.mock import patch
 from fastapi import HTTPException
 from starlette.requests import Request
 
-from ultron.jarvis_desktop import auto_route, outcomes, perf_tracker, quick_actions
-from ultron.jarvis_desktop.action_log_store import append_action_log, prune_action_log
-from ultron.jarvis_desktop.check import _check_cloud_dns
-from ultron.jarvis_desktop.command_router import CommandRouter
-from ultron.jarvis_desktop.dev_workspace import read_git_workspace
-from ultron.jarvis_desktop.dpapi import PREFIX as DPAPI_PREFIX, protect_str, unprotect_str
-from ultron.jarvis_desktop.memory_store import MemoryStore
-from ultron.jarvis_desktop.privacy import redact_text
-from ultron.jarvis_desktop.routines import save_routine
-from ultron.jarvis_desktop.security import SESSION_TOKEN, verify_local_request
-from ultron.jarvis_desktop.wake_word import check_audio_gate, match_wake_word
+from myjarvis.jarvis_desktop import auto_route, outcomes, perf_tracker, quick_actions
+from myjarvis.jarvis_desktop.action_log_store import append_action_log, prune_action_log
+from myjarvis.jarvis_desktop.check import _check_cloud_dns
+from myjarvis.jarvis_desktop.command_router import CommandRouter
+from myjarvis.jarvis_desktop.dev_workspace import read_git_workspace
+from myjarvis.jarvis_desktop.dpapi import PREFIX as DPAPI_PREFIX, protect_str, unprotect_str
+from myjarvis.jarvis_desktop.memory_store import MemoryStore
+from myjarvis.jarvis_desktop.privacy import redact_text
+from myjarvis.jarvis_desktop.routines import save_routine
+from myjarvis.jarvis_desktop.security import SESSION_TOKEN, verify_local_request
+from myjarvis.jarvis_desktop.wake_word import check_audio_gate, match_wake_word
 
 
 def _make_request(method: str, path: str, headers: dict[str, str] | None = None) -> Request:
@@ -32,9 +32,9 @@ def _make_request(method: str, path: str, headers: dict[str, str] | None = None)
 
 class JarvisCoreTests(unittest.TestCase):
     def test_optional_cloud_dns_diagnostic(self) -> None:
-        with patch("ultron.jarvis_desktop.check.socket.getaddrinfo", return_value=[("ok",)]):
+        with patch("myjarvis.jarvis_desktop.check.socket.getaddrinfo", return_value=[("ok",)]):
             self.assertTrue(_check_cloud_dns()[0])
-        with patch("ultron.jarvis_desktop.check.socket.getaddrinfo", side_effect=OSError("offline")):
+        with patch("myjarvis.jarvis_desktop.check.socket.getaddrinfo", side_effect=OSError("offline")):
             ok, detail = _check_cloud_dns()
             self.assertFalse(ok)
             self.assertIn("DNS", detail)
@@ -45,7 +45,7 @@ class JarvisCoreTests(unittest.TestCase):
             subprocess.CompletedProcess([], 0, "diff --git a/README.md b/README.md\n+hello\n", ""),
             subprocess.CompletedProcess([], 0, "abc123 update docs\n", ""),
         ]
-        with patch("ultron.jarvis_desktop.dev_workspace.subprocess.run", side_effect=outputs) as run:
+        with patch("myjarvis.jarvis_desktop.dev_workspace.subprocess.run", side_effect=outputs) as run:
             result = read_git_workspace(Path("C:/repo"))
         self.assertEqual(result["branch"], "feature/test")
         self.assertEqual([x["path"] for x in result["changed"]], ["README.md", "new.txt"])
@@ -201,7 +201,7 @@ class JarvisCoreTests(unittest.TestCase):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
         from starlette.websockets import WebSocketDisconnect
-        from ultron.jarvis_desktop.router import router
+        from myjarvis.jarvis_desktop.router import router
 
         app = FastAPI()
         app.include_router(router)
@@ -223,7 +223,7 @@ class JarvisCoreTests(unittest.TestCase):
             self.assertTrue(ack["ok"])
 
     def test_privacy_guard_on_prepare_chat_context(self) -> None:
-        from ultron.jarvis_desktop import router as jarvis_router
+        from myjarvis.jarvis_desktop import router as jarvis_router
 
         models_info = {"models": [], "active_model": {"id": "loc:1", "source": "locmodel"}}
 
@@ -261,7 +261,7 @@ class JarvisCoreTests(unittest.TestCase):
                 ms.close()
 
     def test_prune_cloud_log_atomic(self) -> None:
-        from ultron.jarvis_desktop import privacy
+        from myjarvis.jarvis_desktop import privacy
 
         with tempfile.TemporaryDirectory() as td:
             log_path = Path(td) / "cloud_calls.jsonl"
@@ -278,7 +278,7 @@ class JarvisCoreTests(unittest.TestCase):
                 self.assertEqual(remaining[0]["provider"], "new")
 
     def test_conversation_store_lifecycle_and_export(self) -> None:
-        from ultron.jarvis_desktop.conversation_store import ConversationStore
+        from myjarvis.jarvis_desktop.conversation_store import ConversationStore
 
         with tempfile.TemporaryDirectory() as td:
             cs = ConversationStore(Path(td) / "conv.db")
@@ -302,7 +302,7 @@ class JarvisCoreTests(unittest.TestCase):
                 cs.close()
 
     def test_knowledge_store_permissions_index_and_cjk_search(self) -> None:
-        from ultron.jarvis_desktop import knowledge_store
+        from myjarvis.jarvis_desktop import knowledge_store
 
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -332,7 +332,7 @@ class JarvisCoreTests(unittest.TestCase):
 
     def test_streaming_hk_converter_preserves_code_blocks(self) -> None:
         import opencc
-        from ultron.jarvis_desktop.model_manager import StreamingHKConverter
+        from myjarvis.jarvis_desktop.model_manager import StreamingHKConverter
 
         conv = StreamingHKConverter(opencc.OpenCC("s2hk"), strip_name="Alice")
         chunks = [
@@ -349,7 +349,7 @@ class JarvisCoreTests(unittest.TestCase):
         self.assertIn("謝謝", out)
 
     def test_gemini_true_sse_streaming_and_multimodal_redaction(self) -> None:
-        from ultron.jarvis_desktop import cloud_models, privacy
+        from myjarvis.jarvis_desktop import cloud_models, privacy
 
         msgs = [
             {
@@ -408,8 +408,8 @@ class JarvisCoreTests(unittest.TestCase):
     def test_modular_router_mounts_and_mmproj_vision_flag(self) -> None:
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
-        from ultron.jarvis_desktop.model_manager import ModelManager
-        from ultron.jarvis_desktop.router import router
+        from myjarvis.jarvis_desktop.model_manager import ModelManager
+        from myjarvis.jarvis_desktop.router import router
 
         with tempfile.TemporaryDirectory() as td:
             mdir = Path(td)

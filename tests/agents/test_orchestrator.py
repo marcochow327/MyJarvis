@@ -8,11 +8,11 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from ultron.agents._stubs import AgentContext
-from ultron.agents.orchestrator import OrchestratorAgent
-from ultron.core.events import EventBus, EventType
-from ultron.core.types import Conversation, Message, Role, ToolResult
-from ultron.tools._stubs import BaseTool, ToolSpec
+from myjarvis.agents._stubs import AgentContext
+from myjarvis.agents.orchestrator import OrchestratorAgent
+from myjarvis.core.events import EventBus, EventType
+from myjarvis.core.types import Conversation, Message, Role, ToolResult
+from myjarvis.tools._stubs import BaseTool, ToolSpec
 
 # ---------------------------------------------------------------------------
 # Helpers

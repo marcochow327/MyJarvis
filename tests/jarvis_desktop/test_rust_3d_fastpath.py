@@ -4,16 +4,16 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ultron.jarvis_desktop.blender_character_skill import (
+from myjarvis.jarvis_desktop.blender_character_skill import (
     bake_glb_lods_and_collider,
     create_character_glb,
     validate_character_rig_glb,
 )
-from ultron.jarvis_desktop.blender_glb_skill import export_glb_with_blender
-from ultron.jarvis_desktop.constraints import detect_blender
-from ultron.jarvis_desktop.local_media_skill import PNG_SIGNATURE
-from ultron.jarvis_desktop.mapbible_skills import audit_mapbible_level, create_game_map
-from ultron.jarvis_desktop.rust_3d_backend import (
+from myjarvis.jarvis_desktop.blender_glb_skill import export_glb_with_blender
+from myjarvis.jarvis_desktop.constraints import detect_blender
+from myjarvis.jarvis_desktop.local_media_skill import PNG_SIGNATURE
+from myjarvis.jarvis_desktop.mapbible_skills import audit_mapbible_level, create_game_map
+from myjarvis.jarvis_desktop.rust_3d_backend import (
     benchmark_rust_vs_blender,
     detect_rust_3d,
     verify_glb_blender_import,
@@ -95,6 +95,49 @@ class Rust3DFastPathTests(unittest.TestCase):
             self.assertTrue(row["rust_ok"], f"{key}: {row}")
             self.assertTrue(row["blender_ok"], f"{key}: {row}")
             self.assertGreater(row["speedup_x"], 5.0, f"{key} speedup too low: {row}")
+
+    def test_constraints_includes_rust_3d_and_skill_runtime_3d_manifests(self) -> None:
+        from myjarvis.jarvis_desktop.constraints import collect_deployment_constraints
+        from myjarvis.jarvis_desktop.skill_selector import audit_installed_skills
+        from myjarvis.jarvis_desktop.skills_runtime import MyJarvisSkillRuntime
+
+        constraints = collect_deployment_constraints(probe_cli=True)
+        self.assertIn("rust_3d", constraints)
+        self.assertTrue(constraints["rust_3d"]["installed"], constraints["rust_3d"])
+        self.assertIn("rust_3d", constraints["measured_fields"])
+
+        audit = audit_installed_skills()
+        biome_item = next((i for i in audit["items"] if i["name"] == "mapbible-biome-kit"), None)
+        self.assertIsNotNone(biome_item)
+        self.assertTrue(biome_item["ok"], biome_item)
+
+        rt = MyJarvisSkillRuntime()
+        r_glb = rt.run_skill("blender-glb-export", {"scene_name": "rt_rust_orb", "backend": "rust"})
+        self.assertTrue(r_glb["ok"], r_glb)
+        self.assertEqual(r_glb["structured"]["engine"], "rust")
+
+        r_char = rt.run_skill("character-glb-create", {"character_name": "rt_rust_hero", "backend": "rust"})
+        self.assertTrue(r_char["ok"], r_char)
+        self.assertEqual(r_char["structured"]["engine"], "rust")
+
+        r_lod = rt.run_skill(
+            "glb-lod-bake",
+            {"source_path": r_char["structured"]["glb_path"], "backend": "rust"},
+        )
+        self.assertTrue(r_lod["ok"], r_lod)
+        self.assertEqual(r_lod["structured"]["engine"], "rust")
+
+        r_map = rt.run_skill("game-map-create", {"map_id": "rt_rust_map", "biome": "cyber", "backend": "rust"})
+        self.assertTrue(r_map["ok"], r_map)
+        self.assertEqual(r_map["structured"]["engine"], "rust")
+
+        r_kit = rt.run_skill(
+            "mapbible-biome-kit",
+            {"biome": "cyber", "kit_name": "rt_cyber_kit", "backend": "rust", "generate_texture": False},
+        )
+        self.assertTrue(r_kit["ok"], r_kit)
+        self.assertEqual(r_kit["structured"]["engine"], "rust")
+        self.assertTrue(Path(r_kit["structured"]["manifest_path"]).is_file())
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from ultron.core import paths
+from myjarvis.core import paths
 
 
 def _clear_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -133,7 +133,7 @@ class TestLegacyConstantsHonorEnv:
     """
 
     def test_constant_matches_resolver_at_import(self) -> None:
-        from ultron.core import config
+        from myjarvis.core import config
 
         # The constant is the import-time resolution of the same function.
         assert config.DEFAULT_CONFIG_DIR == paths.get_config_dir()
@@ -144,7 +144,7 @@ class TestLegacyConstantsHonorEnv:
     ) -> None:
         # Install/CLI tests monkeypatch this attribute directly; it must be a
         # real module attribute (not __getattr__-only) for setattr/undo to work.
-        from ultron.core import config
+        from myjarvis.core import config
 
         monkeypatch.setattr(config, "DEFAULT_CONFIG_DIR", tmp_path / "patched")
         assert config.DEFAULT_CONFIG_DIR == tmp_path / "patched"
@@ -155,7 +155,7 @@ class TestLegacyConstantsHonorEnv:
         # Config dataclass field defaults must resolve under the override at
         # instantiation time, not freeze ~/.openjarvis at import.
         _clear_env(monkeypatch)
-        from ultron.core.config import SessionConfig, StorageConfig
+        from myjarvis.core.config import SessionConfig, StorageConfig
 
         monkeypatch.setenv("OPENJARVIS_HOME", str(tmp_path / "oj"))
         root = (tmp_path / "oj").resolve()
@@ -168,7 +168,7 @@ class TestLegacyConstantsHonorEnv:
         # End-to-end: a non-config subsystem (credentials) resolves under the
         # custom root, proving the override is no longer split-brain.
         _clear_env(monkeypatch)
-        from ultron.core import credentials
+        from myjarvis.core import credentials
 
         monkeypatch.setenv("OPENJARVIS_HOME", str(tmp_path / "oj"))
         assert (
@@ -190,7 +190,7 @@ class TestLegacyConstantsHonorEnv:
         session-wide value tests/conftest.py's import-time setup already
         produced, not a value manufactured by this test.
         """
-        from ultron.core.config import DEFAULT_CONFIG_DIR
+        from myjarvis.core.config import DEFAULT_CONFIG_DIR
 
         real_home = (Path.home() / ".openjarvis").resolve()
         assert DEFAULT_CONFIG_DIR != real_home

@@ -9,12 +9,12 @@ from unittest.mock import MagicMock, patch
 import pytest
 from click.testing import CliRunner
 
-from ultron.agents._stubs import AgentContext, AgentResult, ToolUsingAgent
-from ultron.cli import cli
-from ultron.core.types import Role, StepType, ToolCall, ToolResult
-from ultron.tools._stubs import BaseTool, ToolSpec
+from myjarvis.agents._stubs import AgentContext, AgentResult, ToolUsingAgent
+from myjarvis.cli import cli
+from myjarvis.core.types import Role, StepType, ToolCall, ToolResult
+from myjarvis.tools._stubs import BaseTool, ToolSpec
 
-_ask_mod = importlib.import_module("ultron.cli.ask")
+_ask_mod = importlib.import_module("myjarvis.cli.ask")
 
 
 def _mock_engine(content="Hello from engine"):
@@ -34,9 +34,9 @@ def _mock_engine(content="Hello from engine"):
 
 def _register_agents():
     """Re-register agents after registry clear."""
-    from ultron.agents.orchestrator import OrchestratorAgent
-    from ultron.agents.simple import SimpleAgent
-    from ultron.core.registry import AgentRegistry
+    from myjarvis.agents.orchestrator import OrchestratorAgent
+    from myjarvis.agents.simple import SimpleAgent
+    from myjarvis.core.registry import AgentRegistry
 
     for name, cls in [
         ("simple", SimpleAgent),
@@ -48,12 +48,12 @@ def _register_agents():
 
 def _register_tools():
     """Re-register tools after registry clear."""
-    from ultron.core.registry import ToolRegistry
-    from ultron.tools.calculator import CalculatorTool
-    from ultron.tools.file_read import FileReadTool
-    from ultron.tools.llm_tool import LLMTool
-    from ultron.tools.retrieval import RetrievalTool
-    from ultron.tools.think import ThinkTool
+    from myjarvis.core.registry import ToolRegistry
+    from myjarvis.tools.calculator import CalculatorTool
+    from myjarvis.tools.file_read import FileReadTool
+    from myjarvis.tools.llm_tool import LLMTool
+    from myjarvis.tools.retrieval import RetrievalTool
+    from myjarvis.tools.think import ThinkTool
 
     for name, cls in [
         ("calculator", CalculatorTool),
@@ -107,8 +107,8 @@ class _EngineSetup:
 
 @pytest.fixture
 def agent_setup():
-    from ultron.core.config import UltronConfig
-    from ultron.core.registry import AgentRegistry, ToolRegistry
+    from myjarvis.core.config import UltronConfig
+    from myjarvis.core.registry import AgentRegistry, ToolRegistry
 
     engine = _mock_engine("unused")
     config = UltronConfig()
@@ -153,7 +153,7 @@ def mock_setup():
         patch.object(_ask_mod, "register_builtin_models"),
         patch.object(_ask_mod, "merge_discovered_models"),
     ):
-        from ultron.core.config import UltronConfig
+        from myjarvis.core.config import UltronConfig
 
         config = UltronConfig()
         config.traces.enabled = False
@@ -239,7 +239,7 @@ class TestAskAgentOption:
     ):
         """When config's ``default_agent`` is blank and --agent is omitted,
         the original direct-to-engine path is preserved."""
-        from ultron.core.config import UltronConfig
+        from myjarvis.core.config import UltronConfig
 
         cfg = UltronConfig()
         cfg.traces.enabled = False
@@ -297,8 +297,8 @@ class TestAskSkillsAndTraces:
         runner,
         tmp_path,
     ):
-        from ultron.core.config import UltronConfig
-        from ultron.traces.store import TraceStore
+        from myjarvis.core.config import UltronConfig
+        from myjarvis.traces.store import TraceStore
 
         skill_dir = tmp_path / "skills" / "hermes" / "llm-wiki"
         skill_dir.mkdir(parents=True)
@@ -399,8 +399,8 @@ class TestAskSkillsAndTraces:
 
 class TestBuildTools:
     def test_build_calculator(self, mock_setup):
-        from ultron.cli.ask import _build_tools
-        from ultron.core.config import UltronConfig
+        from myjarvis.cli.ask import _build_tools
+        from myjarvis.core.config import UltronConfig
 
         _register_tools()
         config = UltronConfig()
@@ -409,8 +409,8 @@ class TestBuildTools:
         assert tools[0].tool_id == "calculator"
 
     def test_build_think(self, mock_setup):
-        from ultron.cli.ask import _build_tools
-        from ultron.core.config import UltronConfig
+        from myjarvis.cli.ask import _build_tools
+        from myjarvis.core.config import UltronConfig
 
         _register_tools()
         config = UltronConfig()
@@ -419,24 +419,24 @@ class TestBuildTools:
         assert tools[0].tool_id == "think"
 
     def test_build_unknown_tool_skipped(self, mock_setup):
-        from ultron.cli.ask import _build_tools
-        from ultron.core.config import UltronConfig
+        from myjarvis.cli.ask import _build_tools
+        from myjarvis.core.config import UltronConfig
 
         config = UltronConfig()
         tools = _build_tools(["nonexistent"], config, mock_setup, "test-model")
         assert len(tools) == 0
 
     def test_build_empty_names(self, mock_setup):
-        from ultron.cli.ask import _build_tools
-        from ultron.core.config import UltronConfig
+        from myjarvis.cli.ask import _build_tools
+        from myjarvis.core.config import UltronConfig
 
         config = UltronConfig()
         tools = _build_tools(["", " "], config, mock_setup, "test-model")
         assert len(tools) == 0
 
     def test_build_multiple_tools(self, mock_setup):
-        from ultron.cli.ask import _build_tools
-        from ultron.core.config import UltronConfig
+        from myjarvis.cli.ask import _build_tools
+        from myjarvis.core.config import UltronConfig
 
         _register_tools()
         config = UltronConfig()
@@ -456,7 +456,7 @@ class TestPersonaFilesReachModel:
         self, runner, monkeypatch, tmp_path
     ):
         """SOUL.md content must appear in the system message sent to the engine."""
-        from ultron.core.config import UltronConfig
+        from myjarvis.core.config import UltronConfig
 
         # Write a SOUL.md with a unique sentinel string we can grep for
         soul = tmp_path / "SOUL.md"
@@ -511,7 +511,7 @@ class TestPersonaFilesReachModel:
         self, runner, monkeypatch, tmp_path
     ):
         """Orchestrator explicitly accepts and applies persona wiring."""
-        from ultron.core.config import UltronConfig
+        from myjarvis.core.config import UltronConfig
 
         soul = tmp_path / "SOUL.md"
         soul.write_text("ORCH_PERSONA_SENTINEL", encoding="utf-8")
@@ -546,11 +546,11 @@ class _StopAfterMcpLoad(Exception):
 
 def test_ask_resolves_mcp_servers_file_against_config_dir(tmp_path, monkeypatch):
     """A file-based ``servers`` value is resolved next to the loaded config."""
-    from ultron.core.config import UltronConfig
-    from ultron.core.events import EventBus
-    from ultron.core.registry import AgentRegistry
+    from myjarvis.core.config import UltronConfig
+    from myjarvis.core.events import EventBus
+    from myjarvis.core.registry import AgentRegistry
 
-    ask_module = importlib.import_module("ultron.cli.ask")
+    ask_module = importlib.import_module("myjarvis.cli.ask")
     AgentRegistry.register_value("mcp_config_dir_agent", _ConfirmingAgent)
     seen = {}
 
@@ -558,7 +558,7 @@ def test_ask_resolves_mcp_servers_file_against_config_dir(tmp_path, monkeypatch)
         seen.update(kwargs)
         raise _StopAfterMcpLoad
 
-    monkeypatch.setattr("ultron.mcp.loader.load_mcp_tools_from_config", fake_loader)
+    monkeypatch.setattr("myjarvis.mcp.loader.load_mcp_tools_from_config", fake_loader)
     config = UltronConfig()
     config._config_dir = tmp_path
 

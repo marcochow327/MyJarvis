@@ -1,4 +1,4 @@
-from ultron.jarvis_desktop.wake_word import match_wake_word
+from myjarvis.jarvis_desktop.wake_word import match_wake_word
 
 
 def test_match_jarvis_command():

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from ultron.agents.research_loop import DEFAULT_PLANNER_MODEL
-from ultron.cli.ask import _resolve_research_model
-from ultron.core.config import UltronConfig
+from myjarvis.agents.research_loop import DEFAULT_PLANNER_MODEL
+from myjarvis.cli.ask import _resolve_research_model
+from myjarvis.core.config import UltronConfig
 
 
 def test_explicit_model_flag_wins() -> None:

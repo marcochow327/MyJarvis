@@ -8,11 +8,11 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from ultron.core.types import StepType, Trace, TraceStep
-from ultron.evals.core.backend import InferenceBackend
-from ultron.evals.core.types import RunSummary
-from ultron.learning.optimize.llm_optimizer import LLMOptimizer
-from ultron.learning.optimize.types import (
+from myjarvis.core.types import StepType, Trace, TraceStep
+from myjarvis.evals.core.backend import InferenceBackend
+from myjarvis.evals.core.types import RunSummary
+from myjarvis.learning.optimize.llm_optimizer import LLMOptimizer
+from myjarvis.learning.optimize.types import (
     SampleScore,
     SearchDimension,
     SearchSpace,

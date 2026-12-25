@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ultron.jarvis_desktop.blender_character_skill import (
+from myjarvis.jarvis_desktop.blender_character_skill import (
     CharacterSheetSpec,
     CharacterSpec,
     LodBakeSpec,
@@ -15,7 +15,7 @@ from ultron.jarvis_desktop.blender_character_skill import (
     setup_character_reference_blend,
     validate_character_rig_glb,
 )
-from ultron.jarvis_desktop.constraints import detect_blender
+from myjarvis.jarvis_desktop.constraints import detect_blender
 
 
 def _write_unrigged_glb(path: Path) -> None:

@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from ultron.mcp.client import MCPClient
-from ultron.mcp.server import MCPServer
-from ultron.mcp.transport import InProcessTransport
-from ultron.tools._stubs import ToolSpec
-from ultron.tools.calculator import CalculatorTool
-from ultron.tools.mcp_adapter import MCPToolAdapter, MCPToolProvider
-from ultron.tools.think import ThinkTool
+from myjarvis.mcp.client import MCPClient
+from myjarvis.mcp.server import MCPServer
+from myjarvis.mcp.transport import InProcessTransport
+from myjarvis.tools._stubs import ToolSpec
+from myjarvis.tools.calculator import CalculatorTool
+from myjarvis.tools.mcp_adapter import MCPToolAdapter, MCPToolProvider
+from myjarvis.tools.think import ThinkTool
 
 
 @pytest.fixture
@@ -103,7 +103,7 @@ class TestMCPToolProvider:
         assert "think" in names
 
     def test_discovered_tools_are_base_tool(self, client):
-        from ultron.tools._stubs import BaseTool
+        from myjarvis.tools._stubs import BaseTool
 
         provider = MCPToolProvider(client)
         tools = provider.discover()

@@ -9,7 +9,7 @@ from unittest import mock
 import pytest
 from click.testing import CliRunner
 
-from ultron.cli import cli
+from myjarvis.cli import cli
 
 
 class TestConfigCmd:

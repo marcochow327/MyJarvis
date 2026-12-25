@@ -9,8 +9,8 @@ from unittest.mock import MagicMock
 
 from click.testing import CliRunner
 
-from ultron.core.config import UltronConfig
-from ultron.security import SecurityContext
+from myjarvis.core.config import UltronConfig
+from myjarvis.security import SecurityContext
 
 
 def _security(raw_engine, wrapped_engine, policy, limiter):
@@ -24,7 +24,7 @@ def _security(raw_engine, wrapped_engine, policy, limiter):
 
 
 def test_deep_research_setup_chat_wires_security(monkeypatch):
-    from ultron.cli.deep_research_setup_cmd import _launch_chat
+    from myjarvis.cli.deep_research_setup_cmd import _launch_chat
 
     raw_engine = MagicMock(name="raw-engine")
     wrapped_engine = MagicMock(name="wrapped-engine")
@@ -42,10 +42,10 @@ def test_deep_research_setup_chat_wires_security(monkeypatch):
         def run(self, text):
             return SimpleNamespace(content="done")
 
-    monkeypatch.setattr("ultron.core.config.load_config", lambda: UltronConfig())
-    monkeypatch.setattr("ultron.engine.ollama.OllamaEngine", lambda: raw_engine)
-    monkeypatch.setattr("ultron.security.setup_security", setup)
-    monkeypatch.setattr("ultron.agents.deep_research.DeepResearchAgent", _Agent)
+    monkeypatch.setattr("myjarvis.core.config.load_config", lambda: UltronConfig())
+    monkeypatch.setattr("myjarvis.engine.ollama.OllamaEngine", lambda: raw_engine)
+    monkeypatch.setattr("myjarvis.security.setup_security", setup)
+    monkeypatch.setattr("myjarvis.agents.deep_research.DeepResearchAgent", _Agent)
     console = MagicMock()
     console.input.return_value = "/quit"
 
@@ -59,7 +59,7 @@ def test_deep_research_setup_chat_wires_security(monkeypatch):
 
 
 def test_imessage_foreground_wires_security(monkeypatch):
-    from ultron.cli.channels_cmd import imessage_start
+    from myjarvis.cli.channels_cmd import imessage_start
 
     raw_engine = MagicMock(name="raw-engine")
     wrapped_engine = MagicMock(name="wrapped-engine")
@@ -76,12 +76,12 @@ def test_imessage_foreground_wires_security(monkeypatch):
         def run(self, text):
             return SimpleNamespace(content="done")
 
-    monkeypatch.setattr("ultron.channels.imessage_daemon.is_running", lambda: False)
-    monkeypatch.setattr("ultron.channels.imessage_daemon.run_daemon", run_daemon)
-    monkeypatch.setattr("ultron.core.config.load_config", lambda: UltronConfig())
-    monkeypatch.setattr("ultron.engine.ollama.OllamaEngine", lambda: raw_engine)
-    monkeypatch.setattr("ultron.security.setup_security", setup)
-    monkeypatch.setattr("ultron.agents.deep_research.DeepResearchAgent", _Agent)
+    monkeypatch.setattr("myjarvis.channels.imessage_daemon.is_running", lambda: False)
+    monkeypatch.setattr("myjarvis.channels.imessage_daemon.run_daemon", run_daemon)
+    monkeypatch.setattr("myjarvis.core.config.load_config", lambda: UltronConfig())
+    monkeypatch.setattr("myjarvis.engine.ollama.OllamaEngine", lambda: raw_engine)
+    monkeypatch.setattr("myjarvis.security.setup_security", setup)
+    monkeypatch.setattr("myjarvis.agents.deep_research.DeepResearchAgent", _Agent)
 
     result = CliRunner().invoke(
         imessage_start,
@@ -98,7 +98,7 @@ def test_imessage_foreground_wires_security(monkeypatch):
 
 
 def test_slack_daemon_wires_security(monkeypatch, tmp_path):
-    from ultron.channels import slack_daemon
+    from myjarvis.channels import slack_daemon
 
     handlers = {}
 
@@ -148,12 +148,12 @@ def test_slack_daemon_wires_security(monkeypatch, tmp_path):
 
     monkeypatch.setattr(slack_daemon, "_PID_FILE", str(tmp_path / "slack.pid"))
     monkeypatch.setattr(slack_daemon.signal, "signal", MagicMock())
-    monkeypatch.setattr("ultron.core.config.load_config", lambda: UltronConfig())
-    monkeypatch.setattr("ultron.engine.ollama.OllamaEngine", lambda: raw_engine)
-    monkeypatch.setattr("ultron.security.setup_security", setup)
-    monkeypatch.setattr("ultron.agents.deep_research.DeepResearchAgent", _Agent)
+    monkeypatch.setattr("myjarvis.core.config.load_config", lambda: UltronConfig())
+    monkeypatch.setattr("myjarvis.engine.ollama.OllamaEngine", lambda: raw_engine)
+    monkeypatch.setattr("myjarvis.security.setup_security", setup)
+    monkeypatch.setattr("myjarvis.agents.deep_research.DeepResearchAgent", _Agent)
     monkeypatch.setattr(
-        "ultron.server.agent_manager_routes._build_deep_research_tools",
+        "myjarvis.server.agent_manager_routes._build_deep_research_tools",
         lambda **kwargs: [],
     )
 

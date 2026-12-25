@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-ultron_desktop = pytest.importorskip("ultron.ultron_desktop")
+ultron_desktop = pytest.importorskip("myjarvis.ultron_desktop")
 
 DPIS = [96, 120, 144, 168, 192]  # 100%, 125%, 150%, 175%, 200%
 

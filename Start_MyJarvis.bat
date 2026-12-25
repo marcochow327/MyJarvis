@@ -6,7 +6,7 @@ if not exist ".venv\Scripts\python.exe" (
   pause
   exit /b 1
 )
-".venv\Scripts\python.exe" -m ultron.jarvis_desktop %*
+".venv\Scripts\python.exe" -m myjarvis.jarvis_desktop %*
 if errorlevel 1 (
   echo.
   pause

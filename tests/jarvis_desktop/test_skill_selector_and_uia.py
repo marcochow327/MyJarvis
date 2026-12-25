@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from ultron.jarvis_desktop import skill_selector, uia_tools
+from myjarvis.jarvis_desktop import skill_selector, uia_tools
 
 
 class _FakeControl:

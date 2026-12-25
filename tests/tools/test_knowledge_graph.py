@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ultron.tools.storage.knowledge_graph import (
+from myjarvis.tools.storage.knowledge_graph import (
     Entity,
     KnowledgeGraphMemory,
     Relation,

@@ -7,15 +7,15 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ultron.jarvis_desktop.gpu_lease import GpuLeaseManager
-from ultron.jarvis_desktop.local_media_skill import PNG_SIGNATURE, resolve_sd_model_args
-from ultron.jarvis_desktop.local_video_and_lora import (
+from myjarvis.jarvis_desktop.gpu_lease import GpuLeaseManager
+from myjarvis.jarvis_desktop.local_media_skill import PNG_SIGNATURE, resolve_sd_model_args
+from myjarvis.jarvis_desktop.local_video_and_lora import (
     generate_local_video,
     plan_lora_training,
     prepare_lora_dataset,
     run_lora_training,
 )
-from ultron.jarvis_desktop.video_cutting_skill import find_ffmpeg_binary
+from myjarvis.jarvis_desktop.video_cutting_skill import find_ffmpeg_binary
 
 
 def _make_png(path: Path, w: int = 64, h: int = 64, extra: bytes = b"1") -> None:
@@ -80,9 +80,9 @@ class Phase6VideoAndLoraTests(unittest.TestCase):
                 return fake_proc
 
             mgr = GpuLeaseManager()
-            with mock.patch("ultron.jarvis_desktop.local_video_and_lora.find_sd_cli", return_value=Path("sd-cli.exe")), \
-                 mock.patch("ultron.jarvis_desktop.local_video_and_lora.subprocess.Popen", side_effect=_fake_popen), \
-                 mock.patch("ultron.jarvis_desktop.local_video_and_lora.probe_video", return_value={"ok": True, "duration_sec": 1.5}):
+            with mock.patch("myjarvis.jarvis_desktop.local_video_and_lora.find_sd_cli", return_value=Path("sd-cli.exe")), \
+                 mock.patch("myjarvis.jarvis_desktop.local_video_and_lora.subprocess.Popen", side_effect=_fake_popen), \
+                 mock.patch("myjarvis.jarvis_desktop.local_video_and_lora.probe_video", return_value={"ok": True, "duration_sec": 1.5}):
                 res = generate_local_video(
                     "cyberpunk drone flythrough",
                     preset="480p_fast",

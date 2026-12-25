@@ -7,9 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from ultron.agents.research_loop import DEFAULT_PLANNER_MODEL
-from ultron.core.config import UltronConfig
-from ultron.server import research_router
+from myjarvis.agents.research_loop import DEFAULT_PLANNER_MODEL
+from myjarvis.core.config import UltronConfig
+from myjarvis.server import research_router
 
 
 class _DummyEngine:

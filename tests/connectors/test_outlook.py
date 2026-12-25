@@ -5,9 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from ultron.connectors.oauth import load_tokens
-from ultron.connectors.outlook import OutlookConnector
-from ultron.core.registry import ConnectorRegistry
+from myjarvis.connectors.oauth import load_tokens
+from myjarvis.connectors.outlook import OutlookConnector
+from myjarvis.core.registry import ConnectorRegistry
 
 
 def test_outlook_registered() -> None:

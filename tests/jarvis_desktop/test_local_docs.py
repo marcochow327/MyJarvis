@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ultron.jarvis_desktop.local_docs import LocalDocumentIndex
+from myjarvis.jarvis_desktop.local_docs import LocalDocumentIndex
 
 
 class LocalDocsTests(unittest.TestCase):
@@ -57,7 +57,7 @@ class LocalDocsTests(unittest.TestCase):
             (root / "a.txt").write_text("hello", encoding="utf-8")
             idx = LocalDocumentIndex(db_path=Path(td) / "local_docs.db")
             try:
-                with patch("ultron.jarvis_desktop.local_docs.check_access", return_value=(False, "denied")):
+                with patch("myjarvis.jarvis_desktop.local_docs.check_access", return_value=(False, "denied")):
                     with self.assertRaises(PermissionError):
                         idx.index_root(root, enforce_permissions=True)
 

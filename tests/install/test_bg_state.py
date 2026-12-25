@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from ultron import _rust_bridge
-from ultron.cli import _bg_state
+from myjarvis import _rust_bridge
+from myjarvis.cli import _bg_state
 
 
 def test_get_status_rust_importable_without_marker(

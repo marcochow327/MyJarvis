@@ -5,8 +5,8 @@ from __future__ import annotations
 import threading
 import time
 
-from ultron.core.registry import ToolRegistry
-from ultron.tools.repl import ReplTool
+from myjarvis.core.registry import ToolRegistry
+from myjarvis.tools.repl import ReplTool
 
 
 class TestReplSpec:

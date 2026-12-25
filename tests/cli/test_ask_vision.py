@@ -17,13 +17,13 @@ from typing import Any
 
 from click.testing import CliRunner
 
-from ultron.cli import cli
-from ultron.core.config import UltronConfig
-from ultron.core.types import Role
+from myjarvis.cli import cli
+from myjarvis.core.config import UltronConfig
+from myjarvis.core.types import Role
 
 # Import the module (not the Click command attribute) so we can monkeypatch
 # the names it looks up at call time.
-_ask_mod = importlib.import_module("ultron.cli.ask")
+_ask_mod = importlib.import_module("myjarvis.cli.ask")
 
 # A minimal but valid 1x1 PNG so ``click.Path(exists=True)`` is satisfied and
 # the bytes are deterministic.

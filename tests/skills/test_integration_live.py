@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import pytest
 
-from ultron.core.events import EventBus, EventType
-from ultron.skills.manager import SkillManager
-from ultron.skills.tool_adapter import SkillTool
-from ultron.system import SystemBuilder
+from myjarvis.core.events import EventBus, EventType
+from myjarvis.skills.manager import SkillManager
+from myjarvis.skills.tool_adapter import SkillTool
+from myjarvis.system import SystemBuilder
 
 
 @pytest.mark.live
@@ -126,10 +126,10 @@ class TestSkillEventsAndTracing:
 
     def test_skill_execution_emits_events(self):
         """Running a structured skill emits SKILL_EXECUTE_START/END events."""
-        from ultron.core.types import ToolResult
-        from ultron.skills.executor import SkillExecutor
-        from ultron.skills.types import SkillManifest, SkillStep
-        from ultron.tools._stubs import BaseTool, ToolExecutor, ToolSpec
+        from myjarvis.core.types import ToolResult
+        from myjarvis.skills.executor import SkillExecutor
+        from myjarvis.skills.types import SkillManifest, SkillStep
+        from myjarvis.tools._stubs import BaseTool, ToolExecutor, ToolSpec
 
         class EchoTool(BaseTool):
             tool_id = "echo"

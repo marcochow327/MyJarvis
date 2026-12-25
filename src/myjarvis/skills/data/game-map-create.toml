@@ -1,0 +1,31 @@
+[skill]
+name = "game-map-create"
+description = "Create a playable-scale game map .glb, collider, and map_manifest.json in staging (reversible, offline)."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "reversible"
+timeout_seconds = 120.0
+offline_ready = true
+tags = ["offline", "3d", "map", "mapbible"]
+
+[skill.input_schema]
+type = "object"
+
+[skill.input_schema.properties.map_id]
+type = "string"
+default = "cyber_blockout_01"
+
+[skill.input_schema.properties.biome]
+type = "string"
+enum = ["urban", "forest", "desert", "ruins", "cyber", "interior", "coastal", "mountain"]
+default = "cyber"
+
+[skill.input_schema.properties.backend]
+type = "string"
+enum = ["auto", "rust", "blender"]
+default = "auto"
+
+[[skill.steps]]
+tool_name = "game_map_create"
+arguments_template = '{"map_id": "{map_id}", "biome": "{biome}", "backend": "{backend}"}'
+output_key = "game_map"

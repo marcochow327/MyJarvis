@@ -5,8 +5,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from ultron.core.types import Message, Role
-from ultron.engine.cloud import CloudEngine
+from myjarvis.core.types import Message, Role
+from myjarvis.engine.cloud import CloudEngine
 
 
 class _Stream:

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-from ultron.core.types import Trace
-from ultron.learning.optimize.feedback.collector import FeedbackCollector
-from ultron.learning.optimize.feedback.judge import TraceJudge
+from myjarvis.core.types import Trace
+from myjarvis.learning.optimize.feedback.collector import FeedbackCollector
+from myjarvis.learning.optimize.feedback.judge import TraceJudge
 
 
 def _make_trace(trace_id: str = "trace-001") -> Trace:

@@ -1,4 +1,4 @@
-from ultron.server import ultron_brain
+from myjarvis.server import ultron_brain
 
 
 def test_self_coding_is_off_unless_opted_in(monkeypatch):

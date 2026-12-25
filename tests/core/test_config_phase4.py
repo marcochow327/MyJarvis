@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ultron.core.config import (
+from myjarvis.core.config import (
     HardwareInfo,
     LearningConfig,
     UltronConfig,

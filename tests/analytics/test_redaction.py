@@ -15,12 +15,12 @@ from __future__ import annotations
 
 import pytest
 
-from ultron.analytics.events import (
+from myjarvis.analytics.events import (
     REGISTRY,
     known_event_names,
     validate_event,
 )
-from ultron.analytics.redaction import (
+from myjarvis.analytics.redaction import (
     MAX_STR_LEN,
     hash_id,
     looks_like_pii,

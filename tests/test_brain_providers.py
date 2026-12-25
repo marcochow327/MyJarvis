@@ -1,6 +1,6 @@
 """ULTRON_PROVIDER sends the voice brain straight to a provider instead of OmniRoute."""
 
-from ultron.server import ultron_brain as b
+from myjarvis.server import ultron_brain as b
 
 
 def test_default_is_omniroute(monkeypatch):

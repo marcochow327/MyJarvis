@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from ultron.core.events import EventBus, EventType
-from ultron.core.types import ToolResult
-from ultron.learning.intelligence.orchestrator.environment import (
+from myjarvis.core.events import EventBus, EventType
+from myjarvis.core.types import ToolResult
+from myjarvis.learning.intelligence.orchestrator.environment import (
     OrchestratorEnvironment,
 )
-from ultron.learning.intelligence.orchestrator.types import OrchestratorAction
-from ultron.tools._stubs import BaseTool, ToolSpec
+from myjarvis.learning.intelligence.orchestrator.types import OrchestratorAction
+from myjarvis.tools._stubs import BaseTool, ToolSpec
 
 # -- Mock tool ---------------------------------------------------------------
 

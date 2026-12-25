@@ -23,9 +23,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from ultron.channels._stubs import ChannelMessage
-from ultron.channels.twitter_channel import TwitterChannel
-from ultron.tools.http_request import HttpRequestTool
+from myjarvis.channels._stubs import ChannelMessage
+from myjarvis.channels.twitter_channel import TwitterChannel
+from myjarvis.tools.http_request import HttpRequestTool
 
 # Add examples dir to path so we can import the bot module
 _EXAMPLES_DIR = os.path.join(
@@ -481,12 +481,12 @@ class TestEnvVarExpansion:
         with (
             patch.dict(os.environ, {"GITHUB_TOKEN": "ghp_test123"}),
             patch(
-                "ultron._rust_bridge.get_rust_module",
+                "myjarvis._rust_bridge.get_rust_module",
                 return_value=mock_rust,
             ),
-            patch("ultron.tools.http_request.check_ssrf", return_value=None),
+            patch("myjarvis.tools.http_request.check_ssrf", return_value=None),
             patch(
-                "ultron.tools.http_request.httpx.request",
+                "myjarvis.tools.http_request.httpx.request",
                 return_value=mock_resp,
             ) as mock_req,
         ):
@@ -523,12 +523,12 @@ class TestEnvVarExpansion:
         with (
             patch.dict(os.environ, env, clear=True),
             patch(
-                "ultron._rust_bridge.get_rust_module",
+                "myjarvis._rust_bridge.get_rust_module",
                 return_value=mock_rust,
             ),
-            patch("ultron.tools.http_request.check_ssrf", return_value=None),
+            patch("myjarvis.tools.http_request.check_ssrf", return_value=None),
             patch(
-                "ultron.tools.http_request.httpx.request",
+                "myjarvis.tools.http_request.httpx.request",
                 return_value=mock_resp,
             ) as mock_req,
         ):
@@ -558,12 +558,12 @@ class TestEnvVarExpansion:
 
         with (
             patch(
-                "ultron._rust_bridge.get_rust_module",
+                "myjarvis._rust_bridge.get_rust_module",
                 return_value=mock_rust,
             ),
-            patch("ultron.tools.http_request.check_ssrf", return_value=None),
+            patch("myjarvis.tools.http_request.check_ssrf", return_value=None),
             patch(
-                "ultron.tools.http_request.httpx.request",
+                "myjarvis.tools.http_request.httpx.request",
                 return_value=mock_resp,
             ) as mock_req,
         ):
@@ -793,10 +793,10 @@ class TestGitHubIssueCreation:
 
         with (
             patch.dict(os.environ, {"GITHUB_TOKEN": "ghp_testtoken123"}),
-            patch("ultron._rust_bridge.get_rust_module", return_value=mock_rust),
-            patch("ultron.tools.http_request.check_ssrf", return_value=None),
+            patch("myjarvis._rust_bridge.get_rust_module", return_value=mock_rust),
+            patch("myjarvis.tools.http_request.check_ssrf", return_value=None),
             patch(
-                "ultron.tools.http_request.httpx.request",
+                "myjarvis.tools.http_request.httpx.request",
                 return_value=mock_resp,
             ) as mock_req,
         ):
@@ -847,10 +847,10 @@ class TestGitHubIssueCreation:
 
         with (
             patch.dict(os.environ, {"GITHUB_TOKEN": "ghp_testtoken123"}),
-            patch("ultron._rust_bridge.get_rust_module", return_value=mock_rust),
-            patch("ultron.tools.http_request.check_ssrf", return_value=None),
+            patch("myjarvis._rust_bridge.get_rust_module", return_value=mock_rust),
+            patch("myjarvis.tools.http_request.check_ssrf", return_value=None),
             patch(
-                "ultron.tools.http_request.httpx.request",
+                "myjarvis.tools.http_request.httpx.request",
                 return_value=mock_resp,
             ) as mock_req,
         ):

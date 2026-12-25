@@ -139,6 +139,20 @@ export type HoloVisual =
       kind: 'image';
       title: string;
       src: string;
+      file_path?: string;
+      skill?: string;
+    }
+  | {
+      id?: string;
+      timestamp?: string;
+      source_model?: string;
+      kind: 'model3d';
+      title: string;
+      glb_url: string;
+      preview_src?: string;
+      file_path?: string;
+      skill?: string;
+      engine?: string;
     };
 
 export interface TTSStatus {

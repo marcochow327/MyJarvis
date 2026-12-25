@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from ultron.core.config import load_config, resolve_json_or_file
+from myjarvis.core.config import load_config, resolve_json_or_file
 
 
 class TestResolveJsonOrFile:

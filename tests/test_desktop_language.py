@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-ultron_desktop = pytest.importorskip("ultron.ultron_desktop")
+ultron_desktop = pytest.importorskip("myjarvis.ultron_desktop")
 
 
 @pytest.mark.parametrize(

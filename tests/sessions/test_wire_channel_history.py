@@ -7,10 +7,10 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from ultron.core.config import UltronConfig
-from ultron.core.events import EventBus
-from ultron.core.types import Role
-from ultron.system import UltronSystem
+from myjarvis.core.config import UltronConfig
+from myjarvis.core.events import EventBus
+from myjarvis.core.types import Role
+from myjarvis.system import UltronSystem
 
 
 @pytest.fixture()
@@ -30,7 +30,7 @@ def minimal_system():
 class TestWireChannelHistory:
     def test_prior_messages_passed_to_ask(self, tmp_path, minimal_system):
         """Session history is forwarded as prior_messages to ask()."""
-        from ultron.sessions.session import SessionStore
+        from myjarvis.sessions.session import SessionStore
 
         db = tmp_path / "sessions.db"
         store = SessionStore(db_path=db)
@@ -80,7 +80,7 @@ class TestWireChannelHistory:
 
     def test_empty_session_passes_empty_prior_messages(self, tmp_path, minimal_system):
         """First message in a new session passes prior_messages=[]."""
-        from ultron.sessions.session import SessionStore
+        from myjarvis.sessions.session import SessionStore
 
         db = tmp_path / "sessions.db"
         store = SessionStore(db_path=db)

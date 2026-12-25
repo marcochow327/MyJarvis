@@ -10,8 +10,8 @@ from unittest import mock
 
 from click.testing import CliRunner
 
-import ultron
-from ultron.cli import cli, main
+import myjarvis
+from myjarvis.cli import cli, main
 
 
 class TestMainEntryPoint:
@@ -27,7 +27,7 @@ class TestMainEntryPoint:
             mock.patch.object(sys, "platform", "win32"),
             mock.patch.object(sys, "stdout", stdout_mock),
             mock.patch.object(sys, "stderr", stderr_mock),
-            mock.patch("ultron.cli.cli") as cli_mock,
+            mock.patch("myjarvis.cli.cli") as cli_mock,
         ):
             main()
         stdout_mock.reconfigure.assert_called_once_with(
@@ -44,7 +44,7 @@ class TestMainEntryPoint:
         with (
             mock.patch.object(sys, "platform", "linux"),
             mock.patch.object(sys, "stdout", stdout_mock),
-            mock.patch("ultron.cli.cli") as cli_mock,
+            mock.patch("myjarvis.cli.cli") as cli_mock,
         ):
             main()
         stdout_mock.reconfigure.assert_not_called()
@@ -126,9 +126,9 @@ class TestCLI:
         config_dir = tmp_path / ".openjarvis"
         config_path = config_dir / "config.toml"
         with (
-            mock.patch("ultron.cli.init_cmd.DEFAULT_CONFIG_DIR", config_dir),
-            mock.patch("ultron.cli.init_cmd.DEFAULT_CONFIG_PATH", config_path),
-            mock.patch("ultron.cli.init_cmd.PrivacyScanner"),
+            mock.patch("myjarvis.cli.init_cmd.DEFAULT_CONFIG_DIR", config_dir),
+            mock.patch("myjarvis.cli.init_cmd.DEFAULT_CONFIG_PATH", config_path),
+            mock.patch("myjarvis.cli.init_cmd.PrivacyScanner"),
         ):
             result = CliRunner().invoke(
                 cli, ["init", "--engine", "ollama", "--no-download"]
@@ -156,8 +156,8 @@ class TestCLI:
             return original_write_text(path, data, *args, **kwargs)
 
         with (
-            mock.patch("ultron.cli.init_cmd.DEFAULT_CONFIG_DIR", config_dir),
-            mock.patch("ultron.cli.init_cmd.DEFAULT_CONFIG_PATH", config_path),
+            mock.patch("myjarvis.cli.init_cmd.DEFAULT_CONFIG_DIR", config_dir),
+            mock.patch("myjarvis.cli.init_cmd.DEFAULT_CONFIG_PATH", config_path),
             mock.patch.object(Path, "read_text", autospec=True, side_effect=read_text),
             mock.patch.object(
                 Path, "write_text", autospec=True, side_effect=write_text
@@ -178,8 +178,8 @@ class TestCLI:
         config_path.write_text(original, encoding="utf-8")
 
         with (
-            mock.patch("ultron.cli.init_cmd.DEFAULT_CONFIG_DIR", config_dir),
-            mock.patch("ultron.cli.init_cmd.DEFAULT_CONFIG_PATH", config_path),
+            mock.patch("myjarvis.cli.init_cmd.DEFAULT_CONFIG_DIR", config_dir),
+            mock.patch("myjarvis.cli.init_cmd.DEFAULT_CONFIG_PATH", config_path),
         ):
             rejected = CliRunner().invoke(
                 cli,
@@ -214,7 +214,7 @@ class TestStartupResilience:
         # Run in a fresh subprocess: the pytest session itself almost certainly
         # has numpy loaded from other tests, so an in-process check is useless.
         code = (
-            "import ultron.cli, sys; "
+            "import myjarvis.cli, sys; "
             "leaked=[m for m in sys.modules if m=='numpy' or m.startswith('numpy.')]; "
             "assert not leaked, leaked; "
             "print('numpy-free')"

@@ -6,7 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from ultron import phone_link
+from myjarvis import phone_link
 
 LOCAL = {"origin": "http://localhost:5173", "host": "localhost"}
 PHONE = {"origin": "http://tauri.localhost", "host": "pc.tail1234.ts.net"}
@@ -14,7 +14,7 @@ PHONE = {"origin": "http://tauri.localhost", "host": "pc.tail1234.ts.net"}
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    from ultron.server import ultron_brain
+    from myjarvis.server import ultron_brain
 
     monkeypatch.setattr(phone_link, "KEY", tmp_path / "phone.key")
     monkeypatch.setenv("OPENJARVIS_HOME", str(tmp_path))
@@ -73,7 +73,7 @@ def test_history_dedups_by_id(client):
 
 
 def test_ai_keys_go_only_to_the_paired_phone(client, tmp_path, monkeypatch):
-    from ultron.server import cloud_router
+    from myjarvis.server import cloud_router
 
     env = tmp_path / "cloud-keys.env"
     env.write_text(

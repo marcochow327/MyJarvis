@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from ultron.connectors import embeddings
+from myjarvis.connectors import embeddings
 
 
 def test_default_embedder_returns_instance_when_available(

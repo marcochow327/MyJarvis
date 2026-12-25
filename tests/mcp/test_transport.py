@@ -10,16 +10,16 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from ultron.mcp.protocol import MCPRequest
-from ultron.mcp.server import MCPServer
-from ultron.mcp.transport import (
+from myjarvis.mcp.protocol import MCPRequest
+from myjarvis.mcp.server import MCPServer
+from myjarvis.mcp.transport import (
     InProcessTransport,
     SSETransport,
     StdioTransport,
     StreamableHTTPTransport,
 )
-from ultron.tools.calculator import CalculatorTool
-from ultron.tools.think import ThinkTool
+from myjarvis.tools.calculator import CalculatorTool
+from myjarvis.tools.think import ThinkTool
 
 
 @pytest.fixture

@@ -8,16 +8,16 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from ultron.core.types import Trace
-from ultron.evals.core.types import EvalRecord
-from ultron.learning.optimize.personal.dataset import PersonalBenchmarkDataset
-from ultron.learning.optimize.personal.scorer import PersonalBenchmarkScorer
-from ultron.learning.optimize.personal.synthesizer import (
+from myjarvis.core.types import Trace
+from myjarvis.evals.core.types import EvalRecord
+from myjarvis.learning.optimize.personal.dataset import PersonalBenchmarkDataset
+from myjarvis.learning.optimize.personal.scorer import PersonalBenchmarkScorer
+from myjarvis.learning.optimize.personal.synthesizer import (
     PersonalBenchmark,
     PersonalBenchmarkSample,
     PersonalBenchmarkSynthesizer,
 )
-from ultron.traces.store import TraceStore
+from myjarvis.traces.store import TraceStore
 
 # ---------------------------------------------------------------------------
 # Helpers

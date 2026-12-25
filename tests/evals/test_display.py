@@ -7,7 +7,7 @@ from pathlib import Path
 
 from rich.console import Console
 
-from ultron.evals.core.display import (
+from myjarvis.evals.core.display import (
     print_banner,
     print_completion,
     print_metrics_table,
@@ -16,7 +16,7 @@ from ultron.evals.core.display import (
     print_subject_table,
     print_suite_summary,
 )
-from ultron.evals.core.types import MetricStats, RunSummary
+from myjarvis.evals.core.types import MetricStats, RunSummary
 
 
 def _make_console() -> tuple[Console, StringIO]:

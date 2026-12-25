@@ -1,5 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Activity, BarChart3, Box, CloudSun, Droplets, LineChart, Radar, Sparkles, Thermometer } from 'lucide-react';
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { HoloVisual } from './types';
 
 interface HoloVisualHUDProps {
@@ -332,6 +334,192 @@ function TableHoloView({ v }: { v: Extract<HoloVisual, { kind: 'table' }> }) {
   );
 }
 
+function GlbHoloView({ v }: { v: Extract<HoloVisual, { kind: 'model3d' }> }) {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const [wireframe, setWireframe] = useState(false);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [errMsg, setErrMsg] = useState('');
+  const wireframeRef = useRef(wireframe);
+
+  useEffect(() => {
+    wireframeRef.current = wireframe;
+  }, [wireframe]);
+
+  useEffect(() => {
+    const el = mountRef.current;
+    if (!el || typeof window === 'undefined') return;
+    let disposed = false;
+    let rafId = 0;
+
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    } catch {
+      setStatus('error');
+      setErrMsg('WebGL 不可用');
+      return;
+    }
+
+    const w = Math.max(320, el.clientWidth || 560);
+    const h = Math.max(260, el.clientHeight || 360);
+    renderer.setSize(w, h);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    el.innerHTML = '';
+    el.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(45, w / h, 0.05, 500);
+    camera.position.set(0, 1.4, 3.2);
+
+    const ambient = new THREE.AmbientLight(0xbae6fd, 1.1);
+    const keyLight = new THREE.DirectionalLight(0x67e8f9, 1.8);
+    keyLight.position.set(4, 6, 5);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.9);
+    rimLight.position.set(-4, -2, -4);
+    scene.add(ambient, keyLight, rimLight);
+
+    const grid = new THREE.GridHelper(6, 12, 0x0891b2, 0x164e63);
+    grid.position.y = -0.8;
+    scene.add(grid);
+
+    const pivot = new THREE.Group();
+    scene.add(pivot);
+
+    let dragging = false;
+    let lastX = 0;
+    let lastY = 0;
+    const onDown = (e: PointerEvent) => {
+      dragging = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+    };
+    const onMove = (e: PointerEvent) => {
+      if (!dragging) return;
+      pivot.rotation.y += (e.clientX - lastX) * 0.01;
+      pivot.rotation.x = Math.max(-1.2, Math.min(1.2, pivot.rotation.x + (e.clientY - lastY) * 0.01));
+      lastX = e.clientX;
+      lastY = e.clientY;
+    };
+    const onUp = () => {
+      dragging = false;
+    };
+    renderer.domElement.addEventListener('pointerdown', onDown);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+
+    const loader = new GLTFLoader();
+    fetch(v.glb_url)
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.arrayBuffer();
+      })
+      .then((buf) => {
+        if (disposed) return;
+        loader.parse(
+          buf,
+          '',
+          (gltf) => {
+            if (disposed) return;
+            const root = gltf.scene;
+            const box = new THREE.Box3().setFromObject(root);
+            const size = box.getSize(new THREE.Vector3());
+            const center = box.getCenter(new THREE.Vector3());
+            const maxDim = Math.max(size.x, size.y, size.z, 0.001);
+            const scale = 2.0 / maxDim;
+            root.scale.setScalar(scale);
+            root.position.sub(center.multiplyScalar(scale));
+            pivot.add(root);
+            setStatus('ready');
+          },
+          (err) => {
+            if (!disposed) {
+              setStatus('error');
+              setErrMsg(err instanceof Error ? err.message : 'GLB 解析失敗');
+            }
+          },
+        );
+      })
+      .catch((err) => {
+        if (!disposed) {
+          setStatus('error');
+          setErrMsg(err instanceof Error ? err.message : '載入失敗');
+        }
+      });
+
+    const animate = () => {
+      if (disposed) return;
+      rafId = requestAnimationFrame(animate);
+      if (!dragging) pivot.rotation.y += 0.004;
+      pivot.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const mat = (obj as THREE.Mesh).material;
+          if (Array.isArray(mat)) {
+            mat.forEach((m) => {
+              if ('wireframe' in m) (m as THREE.MeshStandardMaterial).wireframe = wireframeRef.current;
+            });
+          } else if (mat && 'wireframe' in mat) {
+            (mat as THREE.MeshStandardMaterial).wireframe = wireframeRef.current;
+          }
+        }
+      });
+      renderer.render(scene, camera);
+    };
+    animate();
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(rafId);
+      renderer.domElement.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      renderer.dispose();
+    };
+  }, [v.glb_url]);
+
+  return (
+    <div className="flex h-full flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-2 text-cyan-300">
+          {v.engine && (
+            <span className="rounded border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 font-mono text-[11px]">
+              {v.engine.toUpperCase()}
+            </span>
+          )}
+          {v.file_path && <span className="truncate font-mono text-[11px] text-slate-400">{v.file_path}</span>}
+        </div>
+        <button
+          type="button"
+          onClick={() => setWireframe((w) => !w)}
+          className={`rounded border px-2.5 py-0.5 text-[11px] font-semibold transition ${
+            wireframe
+              ? 'border-cyan-400 bg-cyan-500/25 text-cyan-100'
+              : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-cyan-500/40'
+          }`}
+        >
+          線框模式
+        </button>
+      </div>
+      <div className="relative min-h-[280px] flex-1 overflow-hidden rounded-xl border border-cyan-500/25 bg-slate-950/90">
+        <div ref={mountRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
+        {status === 'loading' && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-cyan-300">
+            載入 3D .glb 模型中...
+          </div>
+        )}
+        {status === 'error' && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center text-xs text-slate-300">
+            {v.preview_src ? (
+              <img src={v.preview_src} alt={v.title} className="max-h-60 rounded object-contain" />
+            ) : (
+              <span>3D 預覽無法載入：{errMsg}</span>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function HoloVisualHUD({ activeVisual, history, onSelectVisual, onBackToCore }: HoloVisualHUDProps) {
   return (
     <div className="jarvis-chamfer jarvis-corner-ticks relative flex h-full flex-col gap-3 overflow-hidden p-4">
@@ -404,9 +592,14 @@ export function HoloVisualHUD({ activeVisual, history, onSelectVisual, onBackToC
               );
             })}
           </div>
+        ) : activeVisual.kind === 'model3d' ? (
+          <GlbHoloView v={activeVisual} />
         ) : (
-          <div className="flex h-full items-center justify-center rounded-xl border border-cyan-500/25 bg-slate-950/80 p-3">
-            <img src={activeVisual.src} alt={activeVisual.title} className="max-h-full max-w-full rounded object-contain" />
+          <div className="flex h-full flex-col items-center justify-center gap-2 rounded-xl border border-cyan-500/25 bg-slate-950/80 p-3">
+            <img src={activeVisual.src} alt={activeVisual.title} className="max-h-[90%] max-w-full rounded object-contain" />
+            {activeVisual.file_path && (
+              <div className="font-mono text-[11px] text-slate-400">{activeVisual.file_path}</div>
+            )}
           </div>
         )}
       </div>

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from ultron.learning.optimize.store import OptimizationStore
-from ultron.learning.optimize.types import (
+from myjarvis.learning.optimize.store import OptimizationStore
+from myjarvis.learning.optimize.types import (
     OptimizationRun,
     SampleScore,
     SearchDimension,

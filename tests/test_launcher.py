@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from ultron import first_run, launcher
+from myjarvis import first_run, launcher
 
 
 @pytest.fixture(autouse=True)
@@ -212,8 +212,8 @@ class FakeProcess:
 def test_desktop_processes_are_only_ultrons_app_and_not_this_launcher(monkeypatch):
     import psutil
 
-    tray = FakeProcess(11, ["pythonw", "-m", "ultron.ultron_desktop", "--open"])
-    this_launcher = FakeProcess(launcher.os.getpid(), ["x", "ultron.ultron_desktop"])
+    tray = FakeProcess(11, ["pythonw", "-m", "myjarvis.ultron_desktop", "--open"])
+    this_launcher = FakeProcess(launcher.os.getpid(), ["x", "myjarvis.ultron_desktop"])
     other_app = FakeProcess(12, ["notepad.exe"])
     no_cmdline = FakeProcess(13, None)
     monkeypatch.setattr(
@@ -235,7 +235,7 @@ def test_desktop_processes_reads_the_command_line_itself(monkeypatch):
     import psutil
 
     asked = []
-    tray = FakeProcess(31, ["pythonw", "-m", "ultron.ultron_desktop"])
+    tray = FakeProcess(31, ["pythonw", "-m", "myjarvis.ultron_desktop"])
 
     def fake_process_iter(*attrs, **kwargs):
         asked.append((attrs, kwargs))
@@ -252,7 +252,7 @@ def test_desktop_processes_skips_a_process_whose_command_line_is_refused(
     """Windows refuses a protected process's command line: OSError [WinError 299]."""
     import psutil
 
-    tray = FakeProcess(41, ["pythonw", "-m", "ultron.ultron_desktop", "--open"])
+    tray = FakeProcess(41, ["pythonw", "-m", "myjarvis.ultron_desktop", "--open"])
 
     class Protected(FakeProcess):
         def cmdline(self):
@@ -274,7 +274,7 @@ def test_stop_ends_each_copy_and_its_children(monkeypatch):
     import psutil
 
     child = FakeProcess(2, ["vite"])
-    tray = FakeProcess(1, ["ultron.ultron_desktop"], children=[child])
+    tray = FakeProcess(1, ["myjarvis.ultron_desktop"], children=[child])
     waited = []
     monkeypatch.setattr(
         psutil, "wait_procs", lambda procs, timeout: waited.extend(procs)
@@ -291,7 +291,7 @@ def test_stop_skips_a_copy_that_already_exited(monkeypatch):
             raise psutil.NoSuchProcess(self.pid)
 
     monkeypatch.setattr(psutil, "wait_procs", lambda procs, timeout: None)
-    launcher.stop([ExitedProcess(1, ["ultron.ultron_desktop"])])  # no error
+    launcher.stop([ExitedProcess(1, ["myjarvis.ultron_desktop"])])  # no error
 
 
 def test_listening_ports_finds_an_open_port_quickly():
@@ -346,7 +346,7 @@ def clock(monkeypatch):
 def test_wait_for_start_waits_for_a_copy_that_is_starting(clock, monkeypatch):
     answers = iter([False, False, True])
     monkeypatch.setattr(launcher, "server_up", lambda: next(answers))
-    starting = FakeProcess(1, ["ultron.ultron_desktop"], started=clock["s"] - 5)
+    starting = FakeProcess(1, ["myjarvis.ultron_desktop"], started=clock["s"] - 5)
     assert launcher.wait_for_start([starting]) is True
 
 
@@ -394,7 +394,7 @@ def test_start_app_runs_the_desktop_app_hidden_and_detached(monkeypatch):
     )
     launcher.start_app()
     ((cmd, kw),) = started_commands
-    assert cmd[1:] == ["-m", "ultron.ultron_desktop", "--open"]
+    assert cmd[1:] == ["-m", "myjarvis.ultron_desktop", "--open"]
     assert kw["stdin"] is launcher.subprocess.DEVNULL
 
 
@@ -622,5 +622,5 @@ def test_start_ultron_cmd_runs_the_module(monkeypatch, tmp_path):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)  # already imported: expected
         with pytest.raises(SystemExit) as exit_info:
-            runpy.run_module("ultron.launcher", run_name="__main__")
+            runpy.run_module("myjarvis.launcher", run_name="__main__")
     assert exit_info.value.code == 0

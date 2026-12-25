@@ -8,8 +8,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-from ultron.channels._stubs import ChannelStatus
-from ultron.core.registry import ChannelRegistry
+from myjarvis.channels._stubs import ChannelStatus
+from myjarvis.core.registry import ChannelRegistry
 
 
 def make_common_channel_tests(

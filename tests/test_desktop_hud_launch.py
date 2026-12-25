@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-ultron_desktop = pytest.importorskip("ultron.ultron_desktop")
+ultron_desktop = pytest.importorskip("myjarvis.ultron_desktop")
 
 
 def test_ensure_services_starts_hud_with_python_module_not_ultron_exe(
@@ -36,7 +36,7 @@ def test_ensure_services_starts_hud_with_python_module_not_ultron_exe(
     assert len(calls) == 1
     cmd = calls[0]
     expected_py = str(tmp_path / ".venv" / "Scripts" / "python.exe")
-    assert cmd[:4] == [expected_py, "-m", "ultron.cli", "gui"]
+    assert cmd[:4] == [expected_py, "-m", "myjarvis.cli", "gui"]
     assert cmd[4:] == [
         "--no-browser",
         "--no-server",
@@ -45,7 +45,7 @@ def test_ensure_services_starts_hud_with_python_module_not_ultron_exe(
         "--frontend-port",
         "5273",
     ]
-    assert not any("ultron.exe" in part.lower() for part in cmd)
+    assert not any("myjarvis.exe" in part.lower() for part in cmd)
 
 
 def _join_hud_threads() -> None:

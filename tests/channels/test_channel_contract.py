@@ -11,9 +11,9 @@ import importlib
 
 import pytest
 
-import ultron.channels  # noqa: F401 — trigger registration
-from ultron.channels._stubs import ChannelStatus
-from ultron.core.registry import ChannelRegistry
+import myjarvis.channels  # noqa: F401 — trigger registration
+from myjarvis.channels._stubs import ChannelStatus
+from myjarvis.core.registry import ChannelRegistry
 
 # Collect channel classes at import time (before registry gets cleared).
 # We store the actual class objects, not registry keys, so they survive

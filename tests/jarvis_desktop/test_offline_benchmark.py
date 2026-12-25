@@ -4,8 +4,8 @@ import json
 import unittest
 from pathlib import Path
 
-from ultron.jarvis_desktop.constraints import collect_deployment_constraints, parse_gguf_quantization
-from ultron.jarvis_desktop.offline_benchmark import (
+from myjarvis.jarvis_desktop.constraints import collect_deployment_constraints, parse_gguf_quantization
+from myjarvis.jarvis_desktop.offline_benchmark import (
     DEFAULT_BENCHMARK_PATH,
     LocalOnlyInferenceGuard,
     LocalOnlyViolationError,
@@ -15,7 +15,7 @@ from ultron.jarvis_desktop.offline_benchmark import (
     REQUIRED_CATEGORIES,
     compare_reports,
 )
-from ultron.jarvis_desktop.privacy import redact_text
+from myjarvis.jarvis_desktop.privacy import redact_text
 
 
 class OfflineBenchmarkTests(unittest.TestCase):
