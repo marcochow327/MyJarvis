@@ -1,0 +1,27 @@
+[skill]
+name = "glb-lod-bake"
+description = "Generate LOD0/LOD1/LOD2 decimation tiers and a collision proxy .glb from a source .glb or .blend (reversible, offline)."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "reversible"
+timeout_seconds = 120.0
+offline_ready = true
+tags = ["offline", "3d", "lod", "collider"]
+
+[skill.input_schema]
+type = "object"
+required = ["source_path"]
+
+[skill.input_schema.properties.source_path]
+type = "string"
+minLength = 1
+
+[skill.input_schema.properties.collider_type]
+type = "string"
+enum = ["box", "capsule"]
+default = "box"
+
+[[skill.steps]]
+tool_name = "glb_lod_bake"
+arguments_template = '{"source_path": "{source_path}", "collider_type": "{collider_type}"}'
+output_key = "lod_bake"

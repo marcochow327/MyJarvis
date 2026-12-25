@@ -292,6 +292,36 @@ class CommandRouter:
 
         # 6b. 本機技能明確呼叫 (/skill <name> [json_args]) 與自然語言快捷技能
         if self._skills is not None:
+            m_auto = re.match(r"^/(?:auto|plan)\s+([\s\S]+)$", q, re.I)
+            if m_auto:
+                import json as _json
+                from ultron.jarvis_desktop.offline_autonomy import (
+                    execute_offline_workflow,
+                    plan_offline_workflow,
+                )
+
+                goal = m_auto.group(1).strip()
+                plan = plan_offline_workflow(goal, self._skills)
+                if not plan.get("ok"):
+                    return {"kind": "whitelist", "reply": str(plan.get("error") or "規劃失敗。"), "ui_event": None}
+                if q.lower().startswith("/plan"):
+                    steps_txt = "\n".join(
+                        f"{i + 1}. {s['skill']} ({s['safety_level']})"
+                        for i, s in enumerate(plan.get("steps", []))
+                    )
+                    return {"kind": "whitelist", "reply": f"離線工作流預覽：\n{steps_txt}", "ui_event": None}
+                exec_res = execute_offline_workflow(plan, self._skills, approved=False)
+                if exec_res.get("status") == "confirm_required":
+                    return self._create_pending(
+                        kind="skill_confirm",
+                        title=f"離線工作流確認：{exec_res.get('pending_skill')}",
+                        will_do=f"將執行需要確認的離線步驟：{goal}",
+                        target=_json.dumps({"skill": exec_res.get("pending_skill"), "inputs": {}}, ensure_ascii=False),
+                        risk_reason="此離線工作流包含需要使用者批核的步驟。",
+                    )
+                self._record({"kind": "autonomy", "title": f"離線自主執行：{goal[:60]}", "status": "done" if exec_res.get("ok") else "error", "detail": str(exec_res.get("final_content") or exec_res.get("error") or "")[:160]})
+                return {"kind": "whitelist", "reply": str(exec_res.get("final_content") or exec_res.get("error") or "完成。"), "ui_event": None}
+
             m_skill = re.match(r"^/skill\s+([a-z0-9-]+)(?:\s+([\s\S]+))?$", q, re.I)
             if m_skill:
                 sname = m_skill.group(1).strip().lower()

@@ -20,6 +20,7 @@ from ultron.jarvis_desktop.file_access import list_folder_rules
 from ultron.jarvis_desktop.local_docs import LocalDocumentIndex, register_local_doc_tools
 from ultron.jarvis_desktop.local_media_skill import register_local_media_tools
 from ultron.jarvis_desktop.privacy import is_local_only
+from ultron.jarvis_desktop.skill_selector import audit_installed_skills, compare_group, evaluate_candidate
 from ultron.skills.loader import get_bundled_skills_dir
 from ultron.skills.manager import SkillManager
 from ultron.tools._stubs import BaseTool, ToolExecutor, ToolSpec
@@ -30,8 +31,12 @@ from ultron.tools.think import ThinkTool
 # Ensure Blender & MapBible tools are registered
 import ultron.jarvis_desktop.blender_skill  # noqa: F401
 import ultron.jarvis_desktop.blender_glb_skill  # noqa: F401
+import ultron.jarvis_desktop.blender_character_skill  # noqa: F401
 import ultron.jarvis_desktop.brag_skill  # noqa: F401
+import ultron.jarvis_desktop.local_video_and_lora  # noqa: F401
 import ultron.jarvis_desktop.mapbible_contract  # noqa: F401
+import ultron.jarvis_desktop.mapbible_skills  # noqa: F401
+import ultron.jarvis_desktop.offline_autonomy  # noqa: F401
 import ultron.jarvis_desktop.video_cutting_skill  # noqa: F401
 
 _CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
@@ -112,6 +117,64 @@ def _register_desktop_tools(
                     content=text,
                     success=True,
                     metadata={"structured": data},
+                )
+
+    if not ToolRegistry.contains("local_skill_audit"):
+
+        @ToolRegistry.register("local_skill_audit")
+        class LocalSkillAuditTool(BaseTool):
+            tool_id = "local_skill_audit"
+            is_local = True
+
+            @property
+            def spec(self) -> ToolSpec:
+                return ToolSpec(
+                    name="local_skill_audit",
+                    description="Audit installed skills or evaluate/compare candidate tools against MyJarvis selection rules (read-only).",
+                    parameters={
+                        "type": "object",
+                        "properties": {
+                            "mode": {
+                                "type": "string",
+                                "enum": ["audit_installed", "evaluate", "compare"],
+                            },
+                            "group_name": {"type": "string"},
+                            "candidate": {"type": "object"},
+                            "candidates": {"type": "array", "items": {"type": "object"}},
+                        },
+                    },
+                    category="system",
+                    safety_level="read_only",
+                    strict_schema=True,
+                )
+
+            def execute(self, **params: Any) -> ToolResult:
+                mode = str(params.get("mode", "audit_installed"))
+                if mode == "evaluate":
+                    res = evaluate_candidate(dict(params.get("candidate") or {}))
+                    return ToolResult(
+                        tool_name="local_skill_audit",
+                        content=f"{res['name']}: {res['decision']} ({res['score']} 分)",
+                        success=True,
+                        metadata={"structured": res},
+                    )
+                if mode == "compare":
+                    res = compare_group(
+                        str(params.get("group_name", "group")),
+                        list(params.get("candidates") or []),
+                    )
+                    return ToolResult(
+                        tool_name="local_skill_audit",
+                        content=f"建議保留：{res['recommended'] or '無'}",
+                        success=True,
+                        metadata={"structured": res},
+                    )
+                res = audit_installed_skills()
+                return ToolResult(
+                    tool_name="local_skill_audit",
+                    content=f"已審計 {res['total']} 個本機 Skill（通過 {res['valid']}，警告 {res['warnings']}）",
+                    success=True,
+                    metadata={"structured": res},
                 )
 
     if not ToolRegistry.contains("local_text_analyze"):
@@ -493,6 +556,7 @@ class MyJarvisSkillRuntime:
         ]
         for key in (
             "local_system_inspect",
+            "local_skill_audit",
             "local_text_analyze",
             "local_workspace_status",
             "local_folder_organize_plan",
@@ -507,10 +571,24 @@ class MyJarvisSkillRuntime:
             "local_gpu_status",
             "glb_inspect",
             "blender_glb_export",
+            "character_glb_create",
+            "character_rig_validate",
+            "glb_lod_bake",
+            "character_sheet_to_blender",
             "mapbible_contract_validate",
+            "game_map_create",
+            "mapbible_level_audit",
+            "character_in_map_scale_check",
+            "mapbible_staging_export",
             "local_lora_list",
             "local_image_create",
             "local_texture_create",
+            "local_video_create",
+            "lora_dataset_prepare",
+            "lora_train_plan",
+            "lora_train_run",
+            "offline_workflow_plan",
+            "offline_audit_history",
             "video_probe",
             "video_trim",
             "video_concat",

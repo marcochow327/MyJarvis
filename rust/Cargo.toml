@@ -18,6 +18,7 @@ members = [
     "crates/ultron-templates",
     "crates/ultron-a2a",
     "crates/ultron-scheduler",
+    "crates/ultron-3d",
 ]
 
 # uuid 1.27 requires Rust 1.89; keep this aligned with rust-toolchain.toml.

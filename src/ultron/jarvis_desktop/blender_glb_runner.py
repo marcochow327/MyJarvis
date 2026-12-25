@@ -87,7 +87,13 @@ def main() -> int:
         if not any(o.type == "LIGHT" for o in scene.objects):
             bpy.ops.object.light_add(type="SUN", location=(4.0, -2.0, 6.0))
             bpy.context.active_object.data.energy = 3.0
-        scene.render.engine = "BLENDER_WORKBENCH"
+        available_engines = [
+            e.identifier for e in scene.render.bl_rna.properties["engine"].enum_items
+        ]
+        for eng in ("BLENDER_EEVEE_NEXT", "BLENDER_EEVEE", "BLENDER_WORKBENCH", "CYCLES"):
+            if eng in available_engines:
+                scene.render.engine = eng
+                break
         scene.render.resolution_x = 512
         scene.render.resolution_y = 512
         scene.render.filepath = str(preview_path)

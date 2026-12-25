@@ -699,3 +699,43 @@ def remove_local_doc_source(req: DocSourceReq) -> dict[str, Any]:
 @router.delete("/docs")
 def clear_local_docs() -> dict[str, Any]:
     return _LOCAL_DOCS.clear_index()
+
+
+class AutonomyGoalReq(BaseModel):
+    goal: str
+    approved: bool = False
+    max_steps: int = 6
+
+
+@router.post("/autonomy/plan")
+def plan_offline_autonomy(req: AutonomyGoalReq) -> dict[str, Any]:
+    from ultron.jarvis_desktop.offline_autonomy import OfflineTaskBudget, plan_offline_workflow
+
+    return plan_offline_workflow(
+        req.goal, _SKILLS, budget=OfflineTaskBudget(max_steps=req.max_steps)
+    )
+
+
+@router.post("/autonomy/run")
+async def run_offline_autonomy(req: AutonomyGoalReq) -> dict[str, Any]:
+    from ultron.jarvis_desktop.offline_autonomy import (
+        OfflineTaskBudget,
+        execute_offline_workflow,
+        plan_offline_workflow,
+    )
+
+    plan = plan_offline_workflow(
+        req.goal, _SKILLS, budget=OfflineTaskBudget(max_steps=req.max_steps)
+    )
+    if not plan.get("ok"):
+        return plan
+    return await asyncio.to_thread(
+        execute_offline_workflow, plan, _SKILLS, approved=req.approved
+    )
+
+
+@router.get("/autonomy/audit")
+def get_offline_autonomy_audit(limit: int = 50) -> dict[str, Any]:
+    from ultron.jarvis_desktop.offline_autonomy import read_autonomy_audit
+
+    return {"items": read_autonomy_audit(limit=limit)}

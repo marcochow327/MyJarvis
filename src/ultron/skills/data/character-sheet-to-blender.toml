@@ -1,0 +1,25 @@
+[skill]
+name = "character-sheet-to-blender"
+description = "Set up a calibrated Blender .blend starter file with orthographic character reference sheets (reversible, offline)."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "reversible"
+timeout_seconds = 90.0
+offline_ready = true
+tags = ["offline", "3d", "character", "reference"]
+
+[skill.input_schema]
+type = "object"
+
+[skill.input_schema.properties.character_name]
+type = "string"
+default = "char_sheet_01"
+
+[skill.input_schema.properties.height_m]
+type = "number"
+default = 1.75
+
+[[skill.steps]]
+tool_name = "character_sheet_to_blender"
+arguments_template = '{"character_name": "{character_name}", "height_m": {height_m}}'
+output_key = "sheet_setup"

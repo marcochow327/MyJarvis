@@ -1,0 +1,31 @@
+[skill]
+name = "render-to-video-animate"
+description = "Animate a local Blender render or concept image into a short video using Wan 2.2 TI2V 5B (reversible, GPU-leased)."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "reversible"
+timeout_seconds = 300.0
+offline_ready = true
+tags = ["offline", "media", "video", "i2v"]
+
+[skill.input_schema]
+type = "object"
+required = ["prompt", "init_image"]
+
+[skill.input_schema.properties.prompt]
+type = "string"
+minLength = 1
+
+[skill.input_schema.properties.init_image]
+type = "string"
+minLength = 1
+
+[skill.input_schema.properties.preset]
+type = "string"
+enum = ["480p_fast", "480p_standard", "720p_short"]
+default = "480p_fast"
+
+[[skill.steps]]
+tool_name = "local_video_create"
+arguments_template = '{"prompt": "{prompt}", "init_image": "{init_image}", "preset": "{preset}"}'
+output_key = "animated_video"

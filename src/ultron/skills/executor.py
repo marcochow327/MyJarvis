@@ -112,9 +112,16 @@ class SkillExecutor:
                     context=dict(initial_context or {}),
                 )
 
+        ctx: Dict[str, Any] = dict(initial_context or {})
         if manifest.input_schema:
+            props = manifest.input_schema.get("properties") or {}
+            if isinstance(props, dict):
+                for key, prop_spec in props.items():
+                    if isinstance(prop_spec, dict) and "default" in prop_spec:
+                        if key not in ctx or ctx[key] is None:
+                            ctx[key] = prop_spec["default"]
             schema_errors = validate_json_schema(
-                dict(initial_context or {}), manifest.input_schema
+                ctx, manifest.input_schema
             )
             if schema_errors:
                 msg = "Invalid skill input: " + "; ".join(schema_errors)
@@ -170,7 +177,6 @@ class SkillExecutor:
                 context=dict(initial_context or {}),
             )
 
-        ctx: Dict[str, Any] = dict(initial_context or {})
         all_results: List[ToolResult] = []
         budget = (
             timeout_seconds

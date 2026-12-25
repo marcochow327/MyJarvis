@@ -1,0 +1,22 @@
+[skill]
+name = "mapbible-level-audit"
+description = "Audit a MapBible map_manifest.json for contract compliance, spawn reachability, colliders, and budgets (read-only, offline)."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "read_only"
+timeout_seconds = 20.0
+offline_ready = true
+tags = ["offline", "3d", "mapbible", "audit"]
+
+[skill.input_schema]
+type = "object"
+required = ["manifest_path"]
+
+[skill.input_schema.properties.manifest_path]
+type = "string"
+minLength = 1
+
+[[skill.steps]]
+tool_name = "mapbible_level_audit"
+arguments_template = '{"manifest_path": "{manifest_path}"}'
+output_key = "level_audit"

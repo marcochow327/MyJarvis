@@ -1,0 +1,26 @@
+[skill]
+name = "mapbible-staging-export"
+description = "Approval-gated promotion of validated staging map bundles into a target directory with rollback support."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "approval_gated"
+timeout_seconds = 60.0
+offline_ready = true
+tags = ["offline", "3d", "mapbible", "export"]
+
+[skill.input_schema]
+type = "object"
+required = ["manifest_path", "target_dir"]
+
+[skill.input_schema.properties.manifest_path]
+type = "string"
+minLength = 1
+
+[skill.input_schema.properties.target_dir]
+type = "string"
+minLength = 1
+
+[[skill.steps]]
+tool_name = "mapbible_staging_export"
+arguments_template = '{"manifest_path": "{manifest_path}", "target_dir": "{target_dir}", "approved": true}'
+output_key = "staging_export"

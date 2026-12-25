@@ -18,6 +18,7 @@ from ultron.tools._stubs import BaseTool, ToolSpec
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _DEFAULT_MEDIA_OUT = Path.home() / ".openjarvis" / "media_outputs"
 _LOCMODEL_SD_ROOT = Path.home() / "AppData" / "Local" / "LocModelData" / "engines" / "sd"
+_BLACKLISTED_12GB_MODELS = ("wan2.2-a14b", "wan2.2_a14b", "a14b", "ltx-2.5", "ltx2.5")
 
 IMAGE_PRESETS: dict[str, dict[str, int]] = {
     "concept_art": {"width": 768, "height": 512, "steps": 12},
@@ -72,6 +73,57 @@ def discover_local_media_assets(cfg: dict[str, Any] | None = None) -> dict[str, 
     }
 
 
+def resolve_sd_model_args(
+    matched_model_path: Path,
+    models_root: Path,
+    *,
+    preset: str = "",
+    lora: str = "",
+    lora_strength: float = 0.8,
+) -> tuple[list[str], str]:
+    """Build sd-cli.exe model/VAE/LLM/LoRA arguments for LocModel image models."""
+    name_low = matched_model_path.name.lower()
+    common_dir = models_root / "common"
+    args: list[str] = []
+
+    if "z-image-turbo" in name_low:
+        args.extend(["--diffusion-model", str(matched_model_path)])
+        vae = common_dir / "ae.safetensors"
+        llm = common_dir / "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+        if vae.is_file():
+            args.extend(["--vae", str(vae)])
+        if llm.is_file():
+            args.extend(["--llm", str(llm)])
+        args.extend(["--vae-tiling", "--offload-to-cpu"])
+    elif "qwen_image" in name_low or "qwen-image" in name_low:
+        args.extend(["--diffusion-model", str(matched_model_path)])
+        vae = common_dir / "qwen_image_2.1_vae_bf16.safetensors"
+        llm = common_dir / "Qwen3VL-8B-Instruct-Q4_K_M.gguf"
+        vit = common_dir / "mmproj-Qwen3VL-8B-Instruct-F16.gguf"
+        if vae.is_file():
+            args.extend(["--vae", str(vae)])
+        if llm.is_file():
+            args.extend(["--llm", str(llm)])
+        if vit.is_file():
+            args.extend(["--llm_vision", str(vit)])
+        args.extend(["--vae-tiling", "--offload-to-cpu"])
+    else:
+        args.extend(["-m", str(matched_model_path)])
+
+    if preset == "seamless_pbr_texture":
+        args.append("--circular")
+
+    lora_tag = ""
+    if lora:
+        lora_dir = models_root / "loras"
+        args.extend(["--lora-model-dir", str(lora_dir)])
+        stem = Path(lora).stem
+        strength = max(0.0, min(1.5, float(lora_strength)))
+        lora_tag = f"<lora:{stem}:{strength:.2f}>"
+
+    return args, lora_tag
+
+
 def generate_local_image(
     prompt: str,
     *,
@@ -82,6 +134,7 @@ def generate_local_image(
     steps: int | None = None,
     seed: int = -1,
     lora: str = "",
+    lora_strength: float = 0.8,
     output_dir: str | None = None,
     cfg: dict[str, Any] | None = None,
     gpu_lease: Any = None,
@@ -94,6 +147,13 @@ def generate_local_image(
         return {"ok": False, "error_code": "invalid_input", "error": "prompt 不可為空"}
     if preset not in IMAGE_PRESETS:
         return {"ok": False, "error_code": "invalid_preset", "error": f"不支援的預設：{preset}"}
+    model_low = (model or "").strip().lower()
+    if any(bad in model_low for bad in _BLACKLISTED_12GB_MODELS):
+        return {
+            "ok": False,
+            "error_code": "blacklisted_for_12gb_vram",
+            "error": f"模型「{model}」已列入 RTX 3060 12GB 唔好做清單，拒絕執行。",
+        }
 
     assets = discover_local_media_assets(cfg)
     if not assets["sd_cli_exists"]:
@@ -126,12 +186,23 @@ def generate_local_image(
         lease_id = acq["lease_id"]
 
     try:
+        model_args, lora_tag = resolve_sd_model_args(
+            Path(matched_model["path"]),
+            Path(assets["models_root"]),
+            preset=preset,
+            lora=lora,
+            lora_strength=lora_strength,
+        )
+        effective_prompt = (
+            f"{clean_prompt} {lora_tag}".strip()
+            if lora_tag and lora_tag not in clean_prompt
+            else clean_prompt
+        )
         cmd = [
             assets["sd_cli_path"],
-            "-m",
-            matched_model["path"],
+            *model_args,
             "-p",
-            clean_prompt,
+            effective_prompt,
             "-W",
             str(w),
             "-H",
@@ -143,8 +214,6 @@ def generate_local_image(
             "-o",
             str(out_png),
         ]
-        if lora:
-            cmd.extend(["--lora-model-dir", str(Path(assets["models_root"]) / "loras")])
 
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         proc = subprocess.Popen(

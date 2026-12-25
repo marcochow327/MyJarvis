@@ -1,0 +1,22 @@
+[skill]
+name = "offline-workflow-plan"
+description = "Plan a bounded offline multi-step skill workflow from a goal (read-only, offline)."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "read_only"
+timeout_seconds = 15.0
+offline_ready = true
+tags = ["offline", "autonomy", "plan"]
+
+[skill.input_schema]
+type = "object"
+required = ["goal"]
+
+[skill.input_schema.properties.goal]
+type = "string"
+minLength = 1
+
+[[skill.steps]]
+tool_name = "offline_workflow_plan"
+arguments_template = '{"goal": "{goal}"}'
+output_key = "workflow_plan"

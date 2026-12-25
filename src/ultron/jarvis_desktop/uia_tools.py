@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+import uuid
 from typing import Any
 
 _TARGET_TYPES = {
@@ -21,6 +23,14 @@ _TARGET_TYPES = {
     "Edit",
 }
 _LAST: list[tuple[dict[str, Any], Any]] = []
+_SNAPSHOT_ID: str = ""
+_LAST_PROOF: dict[str, Any] | None = None
+
+
+class StaleRefError(ValueError):
+    """UI snapshot or control reference is stale (`STALE_REF`)."""
+
+    code = "STALE_REF"
 
 
 def list_controls(window_hint: str | None = None) -> list[dict[str, Any]]:
@@ -55,6 +65,7 @@ def list_controls(window_hint: str | None = None) -> list[dict[str, Any]]:
         raise ValueError("目前搵不到可操作嘅目標視窗，請先打開或切換去目標程式。")
 
     win_name = (target_win.Name or "未命名視窗").strip()
+    snapshot_id = uuid.uuid4().hex[:8]
     results: list[tuple[dict[str, Any], Any]] = []
 
     def _walk(ctrl: Any, depth: int) -> None:
@@ -75,6 +86,8 @@ def list_controls(window_hint: str | None = None) -> list[dict[str, Any]]:
                     (
                         {
                             "n": idx,
+                            "ref": f"@r{idx}",
+                            "snapshot_id": snapshot_id,
                             "name": cname[:80],
                             "type": ctype.replace("Control", ""),
                             "window": win_name[:60],
@@ -86,6 +99,7 @@ def list_controls(window_hint: str | None = None) -> list[dict[str, Any]]:
 
     _walk(target_win, 0)
     _LAST = results
+    _SNAPSHOT_ID = snapshot_id
     return [item for item, _ in results]
 
 
@@ -97,15 +111,50 @@ def get_control_info(n: int) -> dict[str, Any]:
     return _LAST[n - 1][0]
 
 
-def click_control(n: int) -> str:
+def _verify_control_fresh(
+    info: dict[str, Any],
+    ctrl: Any,
+    expected_snapshot_id: str | None = None,
+) -> None:
+    if expected_snapshot_id is not None and expected_snapshot_id != _SNAPSHOT_ID:
+        raise StaleRefError("STALE_REF: 視窗快照已過期，請重新列出控制項。")
+    try:
+        live_name = (getattr(ctrl, "Name", None) or "").strip()
+    except Exception as exc:
+        raise StaleRefError(f"STALE_REF: 控制項已失效（{exc}），請重新列出控制項。") from exc
+    if live_name and info.get("name") and live_name != info["name"]:
+        raise StaleRefError(
+            f"STALE_REF: 控制項已變更（原：{info['name']}，現：{live_name}），已中止點擊。"
+        )
+
+
+def get_last_completion_proof() -> dict[str, Any] | None:
+    return dict(_LAST_PROOF) if _LAST_PROOF is not None else None
+
+
+def click_control(n: int, *, snapshot_id: str | None = None) -> str:
+    global _LAST_PROOF
     info = get_control_info(n)
     ctrl = _LAST[n - 1][1]
+    _verify_control_fresh(info, ctrl, snapshot_id)
+    method = "click"
     try:
         inv = ctrl.GetInvokePattern()
         if inv:
             inv.Invoke()
-            return f"已點擊「{info['window']}」嘅第 {n} 項：[{info['type']}] {info['name']}"
+            method = "invoke"
     except Exception:
         pass
-    ctrl.Click(simulateMove=False)
+    if method == "click":
+        ctrl.Click(simulateMove=False)
+    _LAST_PROOF = {
+        "snapshot_id": info.get("snapshot_id") or _SNAPSHOT_ID,
+        "ref": info.get("ref") or f"@r{n}",
+        "window": info["window"],
+        "control_name": info["name"],
+        "control_type": info["type"],
+        "method": method,
+        "verified": True,
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
     return f"已點擊「{info['window']}」嘅第 {n} 項：[{info['type']}] {info['name']}"

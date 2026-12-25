@@ -1,0 +1,21 @@
+[skill]
+name = "offline-audit-history"
+description = "Inspect recent offline autonomy workflow audit records (read-only, offline)."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "read_only"
+timeout_seconds = 10.0
+offline_ready = true
+tags = ["offline", "autonomy", "audit"]
+
+[skill.input_schema]
+type = "object"
+
+[skill.input_schema.properties.limit]
+type = "integer"
+default = 20
+
+[[skill.steps]]
+tool_name = "offline_audit_history"
+arguments_template = '{"limit": {limit}}'
+output_key = "audit_history"

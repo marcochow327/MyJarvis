@@ -1,0 +1,30 @@
+[skill]
+name = "lora-train-plan"
+description = "Generate a read-only preflight plan for local LoRA training on RTX 3060 12GB (read-only, offline)."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "read_only"
+timeout_seconds = 30.0
+offline_ready = true
+tags = ["offline", "lora", "training", "plan"]
+
+[skill.input_schema]
+type = "object"
+required = ["dataset_dir"]
+
+[skill.input_schema.properties.dataset_dir]
+type = "string"
+minLength = 1
+
+[skill.input_schema.properties.base_model]
+type = "string"
+default = "wan2.2-ti2v-5b"
+
+[skill.input_schema.properties.lora_name]
+type = "string"
+default = "myjarvis_lora"
+
+[[skill.steps]]
+tool_name = "lora_train_plan"
+arguments_template = '{"dataset_dir": "{dataset_dir}", "base_model": "{base_model}", "lora_name": "{lora_name}"}'
+output_key = "train_plan"

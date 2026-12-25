@@ -1,0 +1,27 @@
+[skill]
+name = "local-video-create"
+description = "Generate a short local AI video using Wan 2.2 TI2V 5B via LocModel sd-cli.exe (reversible, GPU-leased)."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "reversible"
+timeout_seconds = 300.0
+offline_ready = true
+tags = ["offline", "media", "video", "wan2.2"]
+
+[skill.input_schema]
+type = "object"
+required = ["prompt"]
+
+[skill.input_schema.properties.prompt]
+type = "string"
+minLength = 1
+
+[skill.input_schema.properties.preset]
+type = "string"
+enum = ["480p_fast", "480p_standard", "720p_short"]
+default = "480p_fast"
+
+[[skill.steps]]
+tool_name = "local_video_create"
+arguments_template = '{"prompt": "{prompt}", "preset": "{preset}"}'
+output_key = "video"

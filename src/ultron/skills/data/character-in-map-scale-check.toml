@@ -1,0 +1,26 @@
+[skill]
+name = "character-in-map-scale-check"
+description = "Load a character .glb and map .glb to verify scale proportions and render verification shots (reversible, offline)."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "reversible"
+timeout_seconds = 90.0
+offline_ready = true
+tags = ["offline", "3d", "mapbible", "character"]
+
+[skill.input_schema]
+type = "object"
+required = ["character_glb", "map_glb"]
+
+[skill.input_schema.properties.character_glb]
+type = "string"
+minLength = 1
+
+[skill.input_schema.properties.map_glb]
+type = "string"
+minLength = 1
+
+[[skill.steps]]
+tool_name = "character_in_map_scale_check"
+arguments_template = '{"character_glb": "{character_glb}", "map_glb": "{map_glb}"}'
+output_key = "scale_check"

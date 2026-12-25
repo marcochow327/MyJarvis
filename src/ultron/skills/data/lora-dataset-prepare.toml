@@ -1,0 +1,26 @@
+[skill]
+name = "lora-dataset-prepare"
+description = "Prepare, deduplicate, and caption an offline LoRA dataset from an approved local folder (reversible)."
+version = "1.0.0"
+author = "myjarvis"
+safety_level = "reversible"
+timeout_seconds = 120.0
+offline_ready = true
+tags = ["offline", "lora", "dataset"]
+
+[skill.input_schema]
+type = "object"
+required = ["source_dir"]
+
+[skill.input_schema.properties.source_dir]
+type = "string"
+minLength = 1
+
+[skill.input_schema.properties.trigger_word]
+type = "string"
+default = "myjarvis_style"
+
+[[skill.steps]]
+tool_name = "lora_dataset_prepare"
+arguments_template = '{"source_dir": "{source_dir}", "trigger_word": "{trigger_word}"}'
+output_key = "dataset"

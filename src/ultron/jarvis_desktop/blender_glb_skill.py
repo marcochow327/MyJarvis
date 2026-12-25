@@ -141,21 +141,16 @@ def export_glb_with_blender(
     draco: bool = False,
     render_turntable: bool = False,
     output_dir: str | None = None,
+    backend: str = "auto",
     cfg: dict[str, Any] | None = None,
     timeout_seconds: int = 120,
     cancel_event: threading.Event | None = None,
+    managed_root: Path | None = None,
 ) -> dict[str, Any]:
-    """Export a .glb asset via headless Blender and run inspect_glb QA."""
+    """Export a .glb asset via Rust fast-path (`ultron-3d`) or headless Blender and run inspect_glb QA."""
+    t0 = time.monotonic()
     cfg = cfg or load_config()
-    blender = detect_blender(cfg)
-    if not blender.get("installed"):
-        return {
-            "ok": False,
-            "error_code": "blender_missing",
-            "error": blender.get("error") or "未偵測到 Blender",
-        }
-
-    out_dir = resolve_safe_output_dir(output_dir, scene_name, cfg)
+    out_dir = resolve_safe_output_dir(output_dir, scene_name, cfg, managed_root=managed_root)
     glb_path = out_dir / f"{scene_name}.glb"
     if glb_path.exists():
         return {"ok": False, "error_code": "overwrite_rejected", "error": f"拒絕覆寫既有檔案：{glb_path}"}
@@ -170,6 +165,43 @@ def export_glb_with_blender(
         "preview_path": str(preview_path) if preview_path else None,
     }
     spec_path.write_text(json.dumps(spec_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    from ultron.jarvis_desktop.rust_3d_backend import detect_rust_3d, run_rust_3d
+
+    use_rust = backend == "rust" or (
+        backend == "auto"
+        and blend_path is None
+        and not draco
+        and not render_turntable
+        and detect_rust_3d(cfg).get("installed")
+    )
+    if use_rust:
+        ok, err_code, detail = run_rust_3d(
+            "export-glb",
+            spec_path,
+            cfg=cfg,
+            timeout_seconds=min(30.0, float(timeout_seconds)),
+            cancel_event=cancel_event,
+        )
+        if not ok:
+            return {"ok": False, "error_code": err_code, "error": detail.get("error", "Rust GLB 匯出失敗")}
+        qa = inspect_glb(glb_path)
+        return {
+            "ok": True,
+            "engine": "rust",
+            "glb_path": str(glb_path),
+            "preview_path": None,
+            "qa": qa,
+            "elapsed_ms": round((time.monotonic() - t0) * 1000),
+        }
+
+    blender = detect_blender(cfg)
+    if not blender.get("installed"):
+        return {
+            "ok": False,
+            "error_code": "blender_missing",
+            "error": blender.get("error") or "未偵測到 Blender",
+        }
 
     cmd = [
         str(blender["executable"]),
@@ -210,9 +242,11 @@ def export_glb_with_blender(
     qa = inspect_glb(glb_path)
     return {
         "ok": True,
+        "engine": "blender",
         "glb_path": str(glb_path),
         "preview_path": str(preview_path) if preview_path and preview_path.exists() else None,
         "qa": qa,
+        "elapsed_ms": round((time.monotonic() - t0) * 1000),
     }
 
 
@@ -290,6 +324,7 @@ if not ToolRegistry.contains("blender_glb_export"):
                         },
                         "draco": {"type": "boolean"},
                         "render_turntable": {"type": "boolean"},
+                        "backend": {"type": "string", "enum": ["auto", "rust", "blender"]},
                     },
                 },
                 category="3d",
@@ -303,6 +338,7 @@ if not ToolRegistry.contains("blender_glb_export"):
                 template=str(params.get("template") or "product_turntable"),
                 draco=bool(params.get("draco", False)),
                 render_turntable=bool(params.get("render_turntable", False)),
+                backend=str(params.get("backend") or "auto"),
             )
             if not res.get("ok"):
                 return ToolResult(
