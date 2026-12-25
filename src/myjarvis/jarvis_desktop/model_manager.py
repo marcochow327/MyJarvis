@@ -289,7 +289,7 @@ class ModelManager:
         for p in sorted(models_dir.rglob("*.gguf")):
             name_low = p.name.lower()
             full_low = str(p).lower()
-            if name_low.startswith("mmproj") or "lora" in name_low:
+            if "mmproj" in name_low or "lora" in name_low:
                 continue
             if any(k in full_low for k in _IMAGE_VIDEO_KEYWORDS):
                 continue
@@ -300,11 +300,39 @@ class ModelManager:
             if size_b < 50 * 1024 * 1024:
                 continue
             mmproj = None
-            is_vl_model = any(v in name_low for v in ("vl", "vision", "llava", "minicpm", "internvl"))
-            if is_vl_model:
-                for cand in p.parent.glob("mmproj*.gguf"):
-                    mmproj = str(cand)
-                    break
+            mmproj_cands = sorted(c for c in p.parent.glob("*mmproj*.gguf") if c.is_file())
+            if mmproj_cands:
+                sibling_models = [
+                    s
+                    for s in p.parent.glob("*.gguf")
+                    if s.is_file()
+                    and "mmproj" not in s.name.lower()
+                    and "lora" not in s.name.lower()
+                    and s.stat().st_size >= 50 * 1024 * 1024
+                ]
+                if len(sibling_models) == 1:
+                    mmproj = str(mmproj_cands[0])
+                else:
+                    _stopwords = {
+                        "mmproj", "model", "instruct", "chat", "base", "uncensored",
+                        "f16", "bf16", "fp16", "fp32", "f32", "q2", "q3", "q4",
+                        "q5", "q6", "q8", "iq2", "iq3", "iq4", "k", "m", "s",
+                        "l", "xs", "xxs", "xl", "gguf", "0", "1",
+                    }
+                    p_tokens = set(re.split(r"[-_.\s]+", p.stem.lower()))
+                    for cand in mmproj_cands:
+                        cand_tokens = [
+                            t
+                            for t in re.split(r"[-_.\s]+", cand.stem.lower())
+                            if len(t) >= 2 and t not in _stopwords
+                        ]
+                        if cand_tokens and all(tok in p_tokens for tok in cand_tokens):
+                            mmproj = str(cand)
+                            break
+                    if mmproj is None and any(
+                        v in name_low for v in ("vl", "vision", "llava", "minicpm", "internvl")
+                    ):
+                        mmproj = str(mmproj_cands[0])
             rel = str(p.relative_to(models_dir)).replace("\\", "/")
             model_id = f"locmodel:{rel}"
             items.append(
@@ -643,8 +671,22 @@ class ModelManager:
             try:
                 hr = httpx.get(health_url, timeout=1.5)
                 if hr.status_code == 200:
+                    actual_vision = bool(target.get("supports_vision", False))
+                    actual_mmproj = target.get("mmproj_path")
+                    try:
+                        pr = httpx.get(f"http://127.0.0.1:{port}/props", timeout=1.5)
+                        if pr.status_code == 200:
+                            modalities = pr.json().get("modalities")
+                            if isinstance(modalities, dict) and isinstance(modalities.get("vision"), bool):
+                                actual_vision = bool(modalities["vision"])
+                                if not actual_vision:
+                                    actual_mmproj = None
+                    except Exception:
+                        pass
                     self._active_model = {
                         **target,
+                        "mmproj_path": actual_mmproj,
+                        "supports_vision": actual_vision,
                         "status": "running",
                         "endpoint_url": f"http://127.0.0.1:{port}/v1/chat/completions",
                         "api_model": target["name"],
@@ -899,7 +941,8 @@ class ModelManager:
             "model": model["api_model"],
             "messages": payload_msgs,
             "temperature": temperature,
-            "max_tokens": max_tokens,
+            "max_tokens": max(max_tokens, 2048),
+            "chat_template_kwargs": {"enable_thinking": False},
             "stream": False,
         }
         if tools:
@@ -918,12 +961,15 @@ class ModelManager:
 
         choices = data.get("choices") or []
         if choices and isinstance(choices[0].get("message"), dict):
-            raw = choices[0]["message"].get("content", "")
+            msg_obj = choices[0]["message"]
+            raw = msg_obj.get("content", "")
+            if (not isinstance(raw, str) or not raw.strip()) and isinstance(msg_obj.get("reasoning_content"), str):
+                raw = msg_obj["reasoning_content"]
             if isinstance(raw, str) and raw:
                 out_txt = self.to_traditional_hk(raw)
                 if not is_first_turn:
                     out_txt = _strip_redundant_name_prefix(out_txt, user_name)
-                choices[0]["message"]["content"] = out_txt
+                msg_obj["content"] = out_txt
         return data
 
     def list_fallback_candidates(
@@ -932,6 +978,7 @@ class ModelManager:
         exclude_id: str | None = None,
         web_bridge_status: dict[str, Any] | None = None,
         privacy_mode: str = "guarded",
+        require_vision: bool = False,
     ) -> list[dict[str, Any]]:
         from myjarvis.jarvis_desktop.privacy import is_local_only
 
@@ -942,6 +989,8 @@ class ModelManager:
             if m.get("id") == exclude_id:
                 continue
             if m.get("status") not in ("downloaded", "running"):
+                continue
+            if require_vision and not m.get("supports_vision"):
                 continue
             src = m.get("source")
             if eff_privacy == "strict" and src in ("cloud", "web_bridge"):
@@ -1021,7 +1070,7 @@ class ModelManager:
         )
 
         if src == "cloud":
-            from myjarvis.jarvis_desktop.cloud_models import stream_cloud_provider, stream_cloud_provider_openai
+            from myjarvis.jarvis_desktop.cloud_models import stream_cloud_provider_events, stream_cloud_provider_openai
 
             mode = "strict" if effective_local_only else get_privacy_mode(self._cfg)
             if mode == "strict":
@@ -1031,15 +1080,19 @@ class ModelManager:
             if mode == "guarded":
                 payload_msgs, redactions = redact_messages(payload_msgs)
             log_cloud_call(str(model.get("id", "cloud")), str(model.get("name", "cloud")), len(payload_msgs), redactions, mode=mode)
-            gen = (
-                stream_cloud_provider_openai(model["id"], payload_msgs, self._cfg, tools=tools, tool_choice=tool_choice)
-                if tools is not None
-                else stream_cloud_provider(model["id"], payload_msgs, self._cfg)
-            )
-            async for chunk in gen:
-                out_piece = stream_conv.feed(chunk)
-                if out_piece:
-                    yield {"type": "delta", "text": out_piece}
+            if tools is not None:
+                async for chunk in stream_cloud_provider_openai(model["id"], payload_msgs, self._cfg, tools=tools, tool_choice=tool_choice):
+                    out_piece = stream_conv.feed(chunk)
+                    if out_piece:
+                        yield {"type": "delta", "text": out_piece}
+            else:
+                async for ev in stream_cloud_provider_events(model["id"], payload_msgs, self._cfg):
+                    if ev.get("type") == "thought" and ev.get("text"):
+                        yield {"type": "thought", "text": ev["text"]}
+                    elif ev.get("text"):
+                        out_piece = stream_conv.feed(ev["text"])
+                        if out_piece:
+                            yield {"type": "delta", "text": out_piece}
             tail = stream_conv.flush()
             if tail:
                 yield {"type": "delta", "text": tail}
@@ -1051,13 +1104,16 @@ class ModelManager:
             "model": model["api_model"],
             "messages": payload_msgs,
             "temperature": temperature,
-            "max_tokens": max_tokens,
+            "max_tokens": max(max_tokens, 2048),
+            "chat_template_kwargs": {"enable_thinking": False},
             "stream": True,
         }
         if tools:
             body["tools"] = tools
             if tool_choice is not None:
                 body["tool_choice"] = tool_choice
+        yielded_content = False
+        reasoning_buf: list[str] = []
         client, should_close = _get_local_http_client(120.0)
         try:
             async with client.stream("POST", url, json=body) as r:
@@ -1073,11 +1129,17 @@ class ModelManager:
                         break
                     try:
                         obj = json.loads(payload)
-                        delta = ((obj.get("choices") or [{}])[0].get("delta") or {}).get("content")
+                        delta_obj = (obj.get("choices") or [{}])[0].get("delta") or {}
+                        delta = delta_obj.get("content")
                         if delta:
                             out_piece = stream_conv.feed(str(delta))
                             if out_piece:
+                                yielded_content = True
                                 yield {"type": "delta", "text": out_piece}
+                        elif delta_obj.get("reasoning_content"):
+                            rc_txt = str(delta_obj["reasoning_content"])
+                            reasoning_buf.append(rc_txt)
+                            yield {"type": "thought", "text": rc_txt}
                     except Exception:
                         continue
         finally:
@@ -1085,5 +1147,12 @@ class ModelManager:
                 await client.aclose()
         tail = stream_conv.flush()
         if tail:
+            yielded_content = True
             yield {"type": "delta", "text": tail}
+        if not yielded_content and reasoning_buf:
+            fb_txt = self.to_traditional_hk("".join(reasoning_buf).strip())
+            if not is_first_turn:
+                fb_txt = _strip_redundant_name_prefix(fb_txt, user_name)
+            if fb_txt:
+                yield {"type": "delta", "text": fb_txt}
         yield {"type": "meta", "model_name": model.get("name"), "raw_text": "", "dom_visuals": []}

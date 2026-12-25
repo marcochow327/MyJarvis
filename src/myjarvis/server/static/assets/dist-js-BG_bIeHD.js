@@ -1,1 +1,0 @@
-import{Jt as e}from"./index-Z-JdKFGg.js";async function t(){await e(`plugin:process|restart`)}export{t as relaunch};

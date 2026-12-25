@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import json
+import subprocess
 import time
 from pathlib import Path
 from typing import Any
@@ -12,6 +14,47 @@ from myjarvis.core.types import ToolResult
 from myjarvis.tools._stubs import BaseTool, ToolSpec
 
 _DEFAULT_SCREEN_DIR = Path.home() / ".openjarvis" / "screen_captures"
+
+
+def _capture_screen_windows(out_path: Path, *, max_width: int = 1280) -> tuple[int, int]:
+    """Capture primary screen via built-in Windows .NET System.Drawing (no Pillow required)."""
+    out_escaped = str(out_path).replace("'", "''")
+    ps_script = (
+        "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; "
+        "$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; "
+        "$bmp = New-Object System.Drawing.Bitmap($b.Width, $b.Height); "
+        "$g = [System.Drawing.Graphics]::FromImage($bmp); "
+        "$g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); "
+        f"$maxW = {int(max_width)}; "
+        "if ($b.Width -gt $maxW) { "
+        "  $nh = [int][Math]::Max(1, [Math]::Round($b.Height * ($maxW / [double]$b.Width))); "
+        "  $scaled = New-Object System.Drawing.Bitmap($maxW, $nh); "
+        "  $sg = [System.Drawing.Graphics]::FromImage($scaled); "
+        "  $sg.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic; "
+        "  $sg.DrawImage($bmp, 0, 0, $maxW, $nh); "
+        "  $sg.Dispose(); $g.Dispose(); $bmp.Dispose(); "
+        "  $scaled.Save('" + out_escaped + "', [System.Drawing.Imaging.ImageFormat]::Png); "
+        "  $w = $scaled.Width; $h = $scaled.Height; $scaled.Dispose(); "
+        "} else { "
+        "  $g.Dispose(); "
+        "  $bmp.Save('" + out_escaped + "', [System.Drawing.Imaging.ImageFormat]::Png); "
+        "  $w = $bmp.Width; $h = $bmp.Height; $bmp.Dispose(); "
+        "} "
+        "Write-Output (\"$w,$h\")"
+    )
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    proc = subprocess.run(
+        ["powershell", "-NoProfile", "-Command", ps_script],
+        capture_output=True,
+        text=True,
+        timeout=15.0,
+        creationflags=flags,
+        check=False,
+    )
+    if proc.returncode != 0 or not out_path.is_file():
+        raise RuntimeError((proc.stderr or proc.stdout or "PowerShell 螢幕截圖失敗").strip()[:300])
+    dims = (proc.stdout or "").strip().splitlines()[-1].split(",")
+    return int(dims[0]), int(dims[1])
 
 
 def capture_screen_snapshot(
@@ -24,11 +67,14 @@ def capture_screen_snapshot(
     out_root.mkdir(parents=True, exist_ok=True)
     out_path = out_root / f"screen_{time.strftime('%Y%m%d_%H%M%S')}_{int(time.time() * 1000) % 1000:03d}.png"
     try:
-        from PIL import ImageGrab
+        try:
+            from PIL import ImageGrab
 
-        img = ImageGrab.grab(all_screens=False)
-        img.save(str(out_path), format="PNG")
-        w, h = img.size
+            img = ImageGrab.grab(all_screens=False)
+            img.save(str(out_path), format="PNG")
+            w, h = img.size
+        except ImportError:
+            w, h = _capture_screen_windows(out_path)
         b64 = base64.b64encode(out_path.read_bytes()).decode("ascii")
         return {
             "ok": True,

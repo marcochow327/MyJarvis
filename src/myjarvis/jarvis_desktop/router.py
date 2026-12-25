@@ -317,10 +317,10 @@ async def _chat_core(
         if tool_res.get("kind") == "confirm_required":
             ps = tool_res["pending_skill"]
             pending = _COMMANDS._create_pending(
-                kind="skill",
+                kind="skill_confirm",
                 title=f"批核執行技能：{ps['skill']}",
                 will_do=f"即將執行需要確認的本機技能「{ps['skill']}」，參數：{json.dumps(ps.get('inputs') or {}, ensure_ascii=False)}",
-                target=ps["skill"],
+                target=json.dumps({"skill": ps["skill"], "inputs": ps.get("inputs") or {}}, ensure_ascii=False),
                 risk_reason="此技能屬於 approval_gated 安全等級，執行前必須由你確認。",
             )
             return {
@@ -365,6 +365,11 @@ async def _chat_core(
                 "elapsed_ms": elapsed_ms,
             }
 
+    if images and eff_model and not eff_model.get("supports_vision"):
+        raise RuntimeError(
+            f"模型「{eff_model.get('name', '目前模型')}」不支援圖像分析（無視覺元件），請切換至標有「視覺」嘅模型重試。"
+        )
+
     msg_content = _build_user_message_content(user_content, images or [])
     clean_history = [m for m in history[-16:] if str(m.get("content") or "").strip()]
     messages = [*clean_history, {"role": "user", "content": msg_content}]
@@ -385,10 +390,10 @@ async def _chat_core(
             if rescued["kind"] == "confirm_required":
                 ps = rescued["pending_skill"]
                 pending = _COMMANDS._create_pending(
-                    kind="skill",
+                    kind="skill_confirm",
                     title=f"批核執行技能：{ps['skill']}",
                     will_do=f"即將執行需要確認的本機技能「{ps['skill']}」，參數：{json.dumps(ps.get('inputs') or {}, ensure_ascii=False)}",
-                    target=ps["skill"],
+                    target=json.dumps({"skill": ps["skill"], "inputs": ps.get("inputs") or {}}, ensure_ascii=False),
                     risk_reason="此技能屬於 approval_gated 安全等級，執行前必須由你確認。",
                 )
                 return {
@@ -560,9 +565,25 @@ async def chat_stream(req: ChatReq) -> StreamingResponse:
 
     async def gen():
         t0 = time.monotonic()
+        agent_steps: list[dict[str, str]] = []
+        full_thoughts = ""
+
+        def _emit_step(step_id: str, label: str, status: str, detail: str = "") -> str:
+            for st in agent_steps:
+                if st["id"] == step_id:
+                    st["label"] = label
+                    st["status"] = status
+                    st["detail"] = detail
+                    return _sse("step", st)
+            st = {"id": step_id, "label": label, "status": status, "detail": detail}
+            agent_steps.append(st)
+            return _sse("step", st)
+
+        yield _emit_step("route", "分析指令與安全路由", "running")
         models_info = _MODELS.list_models(_WEB_BRIDGE.status())
         routed = _COMMANDS.route(text, models_info["models"])
         _broadcast("actions", _COMMANDS.list_log())
+        yield _emit_step("route", "分析指令與安全路由", "done", routed.get("kind", "chat"))
 
         if routed["kind"] == "confirm_required":
             yield _sse("complete", {
@@ -597,9 +618,11 @@ async def chat_stream(req: ChatReq) -> StreamingResponse:
             conv_id = _CONVERSATIONS.create_conversation(title=text[:28] or "新對話")["id"]
         _CONVERSATIONS.append_message(conv_id, role="user", text=text)
 
+        yield _emit_step("context", "準備上下文（知識庫／搜尋／氣象）", "running")
         user_content, override_id, route_reason, eff_model, live_visual, privacy_mode = await _prepare_chat_context(
             text, models_info, history=req.history
         )
+        yield _emit_step("context", "準備上下文（知識庫／搜尋／氣象）", "done", route_reason or "就緒")
         req_images = list(req.images or [])
         if not req_images and any(k in text.lower() for k in ("睇我個芒", "睇下我個芒", "睇我個螢幕", "睇下我個螢幕", "see my screen")):
             from myjarvis.jarvis_desktop.screen_inspect_skill import capture_screen_snapshot
@@ -641,10 +664,10 @@ async def chat_stream(req: ChatReq) -> StreamingResponse:
                 if ev_type == "confirm_required":
                     ps = ev["pending_skill"]
                     pending = _COMMANDS._create_pending(
-                        kind="skill",
+                        kind="skill_confirm",
                         title=f"批核執行技能：{ps['skill']}",
                         will_do=f"即將執行需要確認的本機技能「{ps['skill']}」，參數：{json.dumps(ps.get('inputs') or {}, ensure_ascii=False)}",
-                        target=ps["skill"],
+                        target=json.dumps({"skill": ps["skill"], "inputs": ps.get("inputs") or {}}, ensure_ascii=False),
                         risk_reason="此技能屬於 approval_gated 安全等級，執行前必須由你確認。",
                     )
                     yield _sse("complete", {
@@ -654,10 +677,26 @@ async def chat_stream(req: ChatReq) -> StreamingResponse:
                         "elapsed_ms": round((time.monotonic() - t0) * 1000),
                     })
                     return
+                if ev_type == "thought" and ev.get("text"):
+                    th = str(ev["text"])
+                    full_thoughts += th
+                    yield _sse("thought", {"delta": th})
+                    continue
                 if ev_type == "tool_start":
+                    for sk in (ev.get("skills") or []):
+                        yield _emit_step(f"tool_{sk}", f"執行本機技能：{sk}", "running")
                     yield _sse("tool_start", {"skills": ev.get("skills") or []})
                     continue
                 if ev_type == "tool_done":
+                    for tr in (ev.get("tool_trace") or []):
+                        sk = str(tr.get("skill") or "")
+                        if sk:
+                            yield _emit_step(
+                                f"tool_{sk}",
+                                f"執行本機技能：{sk}",
+                                "done" if tr.get("ok", True) else "error",
+                                f"{tr.get('elapsed_ms', 0)} ms",
+                            )
                     yield _sse("tool_done", {"skills": [t.get("skill") for t in (ev.get("tool_trace") or [])]})
                     continue
                 if ev_type == "delta":
@@ -686,6 +725,8 @@ async def chat_stream(req: ChatReq) -> StreamingResponse:
                         model=str(model_name),
                         elapsed_ms=elapsed_ms,
                         route_reason=route_reason,
+                        thoughts=full_thoughts,
+                        steps=agent_steps,
                     )
                     yield _sse("complete", {
                         "kind": "chat",
@@ -696,12 +737,30 @@ async def chat_stream(req: ChatReq) -> StreamingResponse:
                         "model": model_name,
                         "route_reason": route_reason,
                         "tool_trace": ev.get("tool_trace", []),
+                        "steps": agent_steps,
+                        "thoughts": full_thoughts,
                         "tts": _TTS.status(),
                         "elapsed_ms": elapsed_ms,
                     })
                     return
             if handled_by_tool_loop:
                 return
+
+        if req_images and eff_model and not eff_model.get("supports_vision"):
+            cands = _MODELS.list_fallback_candidates(
+                exclude_id=eff_model.get("id"),
+                web_bridge_status=_WEB_BRIDGE.status(),
+                privacy_mode=privacy_mode,
+                require_vision=True,
+            )
+            yield _sse(
+                "error",
+                {
+                    "detail": f"模型「{eff_model.get('name', '目前模型')}」不支援圖像分析（無視覺元件），請切換至標有「視覺」嘅模型重試。",
+                    "fallback_candidates": cands,
+                },
+            )
+            return
 
         msg_content = _build_user_message_content(user_content, req_images)
         clean_history = [m for m in req.history[-16:] if str(m.get("content") or "").strip()]
@@ -710,6 +769,8 @@ async def chat_stream(req: ChatReq) -> StreamingResponse:
         sent_buf = ""
         ttft_ms: int | None = None
         meta: dict[str, Any] = {}
+        infer_model_label = (eff_model or {}).get("name", "local")
+        yield _emit_step("infer", f"模型推論（{infer_model_label}）", "running")
         try:
             async for item in _MODELS.stream_chat_completion(
                 messages,
@@ -717,7 +778,12 @@ async def chat_stream(req: ChatReq) -> StreamingResponse:
                 override_model_id=override_id,
                 memory_block=_MEMORY.prompt_block(),
             ):
-                if item.get("type") == "delta":
+                if item.get("type") == "thought":
+                    th = str(item.get("text", ""))
+                    if th:
+                        full_thoughts += th
+                        yield _sse("thought", {"delta": th})
+                elif item.get("type") == "delta":
                     delta = str(item.get("text", ""))
                     if not delta:
                         continue
@@ -747,13 +813,40 @@ async def chat_stream(req: ChatReq) -> StreamingResponse:
             if not full_reply.strip():
                 raise RuntimeError("模型回傳空白內容，請重試或切換後備模型。")
 
+            from myjarvis.jarvis_desktop.local_tool_loop import looks_like_capability_refusal, rescue_with_local_skill
+            from myjarvis.jarvis_desktop.privacy import is_local_only
+
+            rescued_visual: dict[str, Any] | None = None
+            if looks_like_capability_refusal(full_reply):
+                rescued = await rescue_with_local_skill(text, _SKILLS, local_only=is_local_only(_CFG))
+                if rescued is not None:
+                    if rescued["kind"] == "confirm_required":
+                        ps = rescued["pending_skill"]
+                        pending = _COMMANDS._create_pending(
+                            kind="skill_confirm",
+                            title=f"批核執行技能：{ps['skill']}",
+                            will_do=f"即將執行需要確認的本機技能「{ps['skill']}」，參數：{json.dumps(ps.get('inputs') or {}, ensure_ascii=False)}",
+                            target=json.dumps({"skill": ps["skill"], "inputs": ps.get("inputs") or {}}, ensure_ascii=False),
+                            risk_reason="此技能屬於 approval_gated 安全等級，執行前必須由你確認。",
+                        )
+                        yield _sse("complete", {
+                            "kind": "confirm_required",
+                            "pending_action": pending["pending_action"],
+                            "tts": _TTS.status(),
+                            "elapsed_ms": round((time.monotonic() - t0) * 1000),
+                        })
+                        return
+                    full_reply = str(rescued["reply"] or full_reply)
+                    rescued_visual = rescued.get("visual")
+                    yield _emit_step("rescue", "自動改用本機技能補救", "done", str(rescued.get("skill") or ""))
+
             parsed = extract_visual_and_clean_reply(
                 reply=full_reply,
                 raw_text=str(meta.get("raw_text", "")),
                 dom_visuals=meta.get("dom_visuals") or [],
                 user_query=text,
             )
-            final_visual = parsed["visual"] or live_visual
+            final_visual = rescued_visual or parsed["visual"] or live_visual
             model_name = meta.get("model_name") or (eff_model or {}).get("name", "local")
             elapsed_ms = round((time.monotonic() - t0) * 1000)
             vram = int((await asyncio.to_thread(_TELEMETRY.query_gpu)).get("vram_used_mib", 0) or 0)
@@ -768,8 +861,11 @@ async def chat_stream(req: ChatReq) -> StreamingResponse:
                 model=str(model_name),
                 elapsed_ms=elapsed_ms,
                 route_reason=route_reason,
+                thoughts=full_thoughts,
+                steps=agent_steps,
             )
 
+            yield _emit_step("infer", f"模型推論（{model_name}）", "done", f"{elapsed_ms} ms")
             yield _sse("complete", {
                 "kind": "chat",
                 "conversation_id": conv_id,
@@ -778,6 +874,8 @@ async def chat_stream(req: ChatReq) -> StreamingResponse:
                 "visual": final_visual,
                 "model": model_name,
                 "route_reason": route_reason,
+                "steps": agent_steps,
+                "thoughts": full_thoughts,
                 "tts": _TTS.status(),
                 "elapsed_ms": elapsed_ms,
                 "ttft_ms": ttft_ms,

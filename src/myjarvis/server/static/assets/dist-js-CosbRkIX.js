@@ -1,0 +1,1 @@
+import{Jt as e}from"./index-DDv0jwfC.js";async function t(){await e(`plugin:process|restart`)}export{t as relaunch};

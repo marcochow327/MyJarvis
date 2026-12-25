@@ -229,7 +229,7 @@ def _build_gemini_interactions_body(
     body: dict[str, Any] = {
         "model": _normalize_gemini_model(model),
         "input": step_list,
-        "generation_config": {"temperature": 0.4, "max_output_tokens": 1024},
+        "generation_config": {"temperature": 0.4, "max_output_tokens": 4096},
         "store": False,
     }
     if stream:
@@ -285,11 +285,11 @@ async def _chat_gemini_interactions(
     return _extract_gemini_interaction_text(data)
 
 
-async def _stream_gemini_interactions(
+async def _stream_gemini_interactions_events(
     key: str,
     model: str,
     messages: list[dict[str, Any]],
-) -> AsyncIterator[str]:
+) -> AsyncIterator[dict[str, str]]:
     body = _build_gemini_interactions_body(model, messages, stream=True)
     headers = {
         "x-goog-api-key": key,
@@ -329,20 +329,30 @@ async def _stream_gemini_interactions(
                         final_txt = _extract_gemini_interaction_text(obj)
                         if final_txt:
                             yielded_any = True
-                            yield final_txt
+                            yield {"type": "delta", "text": final_txt}
                     break
                 if ev_type == "step.start":
                     step = obj.get("step") or {}
                     if step.get("type") == "model_output":
                         for c in step.get("content") or []:
-                            if isinstance(c, dict) and c.get("type") == "text" and c.get("text"):
+                            if not isinstance(c, dict):
+                                continue
+                            ctype = c.get("type")
+                            if ctype == "thought" and c.get("thought"):
+                                yield {"type": "thought", "text": str(c["thought"])}
+                            elif ctype == "thought" and c.get("text"):
+                                yield {"type": "thought", "text": str(c["text"])}
+                            elif ctype == "text" and c.get("text"):
                                 yielded_any = True
-                                yield str(c["text"])
+                                yield {"type": "delta", "text": str(c["text"])}
                 elif ev_type in ("step.delta", "content.delta"):
                     delta = obj.get("delta") or {}
-                    if delta.get("type") == "text" and delta.get("text"):
+                    dtype = delta.get("type")
+                    if dtype == "thought" and (delta.get("thought") or delta.get("text")):
+                        yield {"type": "thought", "text": str(delta.get("thought") or delta.get("text"))}
+                    elif dtype == "text" and delta.get("text"):
                         yielded_any = True
-                        yield str(delta["text"])
+                        yield {"type": "delta", "text": str(delta["text"])}
     finally:
         if should_close:
             await client.aclose()
@@ -350,7 +360,17 @@ async def _stream_gemini_interactions(
     if not yielded_any:
         fallback_txt = await _chat_gemini_interactions(key, model, messages)
         if fallback_txt:
-            yield fallback_txt
+            yield {"type": "delta", "text": fallback_txt}
+
+
+async def _stream_gemini_interactions(
+    key: str,
+    model: str,
+    messages: list[dict[str, Any]],
+) -> AsyncIterator[str]:
+    async for ev in _stream_gemini_interactions_events(key, model, messages):
+        if ev.get("type") == "delta" and ev.get("text"):
+            yield ev["text"]
 
 
 async def stream_cloud_provider_openai(
@@ -382,7 +402,7 @@ async def stream_cloud_provider_openai(
         "model": model_name,
         "messages": messages,
         "temperature": 0.4,
-        "max_tokens": 1024,
+        "max_tokens": 4096,
         "stream": True,
     }
     if tools is not None:
@@ -447,7 +467,7 @@ async def chat_with_cloud_provider_tools(
         "tools": tools,
         "tool_choice": tool_choice,
         "temperature": 0.4,
-        "max_tokens": 1024,
+        "max_tokens": 4096,
     }
     client, should_close = _get_cloud_http_client(60.0)
     try:
@@ -490,6 +510,57 @@ async def chat_with_cloud_provider(
         if should_close:
             await client.aclose()
     return ((data.get("choices") or [{}])[0].get("message") or {}).get("content", "")
+
+
+async def stream_cloud_provider_events(
+    provider_id: str,
+    messages: list[dict[str, Any]],
+    cfg: dict[str, Any] | None = None,
+) -> AsyncIterator[dict[str, str]]:
+    """Stream cloud provider events with separated `thought` and `delta` channels."""
+    providers = list_cloud_providers(cfg)
+    target = next((p for p in providers if p["id"] == provider_id), None)
+    if not target:
+        raise ValueError(f"找不到網上模型設定：{provider_id}")
+    key = get_api_key(target["key_env"])
+    if not key:
+        raise RuntimeError(f"尚未設定 {target['name']} 的 API Key，請於「設定 -> 網上模型」填入或改用 Chrome 橋接。")
+
+    if provider_id == "cloud:gemini" or "generativelanguage.googleapis.com" in target.get("base_url", ""):
+        async for ev in _stream_gemini_interactions_events(key, target["model"], messages):
+            yield ev
+        return
+
+    url = target["base_url"].rstrip("/") + "/chat/completions"
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    body = {"model": target["model"], "messages": messages, "temperature": 0.4, "max_tokens": 4096, "stream": True}
+    client, should_close = _get_cloud_http_client(60.0)
+    try:
+        async with client.stream("POST", url, headers=headers, json=body) as r:
+            if r.status_code != 200:
+                err_bytes = await r.aread()
+                raise RuntimeError(f"{target['name']} 回應失敗（HTTP {r.status_code}）：{err_bytes.decode('utf-8', 'ignore')[:300]}")
+            async for line in r.aiter_lines():
+                s = line.strip()
+                if not s.startswith("data:"):
+                    continue
+                payload = s[5:].strip()
+                if payload == "[DONE]":
+                    break
+                try:
+                    obj = json.loads(payload)
+                    delta_obj = (obj.get("choices") or [{}])[0].get("delta") or {}
+                    thought = delta_obj.get("reasoning_content") or delta_obj.get("reasoning")
+                    if thought:
+                        yield {"type": "thought", "text": str(thought)}
+                    delta = delta_obj.get("content")
+                    if delta:
+                        yield {"type": "delta", "text": str(delta)}
+                except Exception:
+                    continue
+    finally:
+        if should_close:
+            await client.aclose()
 
 
 async def stream_cloud_provider(

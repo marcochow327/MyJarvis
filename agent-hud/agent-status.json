@@ -1,0 +1,89 @@
+{
+  "agents": [
+    {
+      "id": "jarvis",
+      "name": "Jarvis",
+      "status": "done",
+      "task": "本機廣東話助理待機中",
+      "progress": 100,
+      "updatedAt": "01:44:05",
+      "tasks": [
+        {
+          "id": "default",
+          "task": "本機廣東話助理待機中",
+          "status": "done",
+          "progress": 100,
+          "updatedAt": "01:44:05"
+        }
+      ]
+    },
+    {
+      "id": "copilot",
+      "name": "Copilot",
+      "status": "idle",
+      "task": "等待指派任務...",
+      "progress": 0,
+      "updatedAt": "",
+      "tasks": [
+        {
+          "id": "default",
+          "task": "等待指派任務...",
+          "status": "idle",
+          "progress": 0,
+          "updatedAt": ""
+        }
+      ]
+    },
+    {
+      "id": "antigravity",
+      "name": "Antigravity",
+      "status": "idle",
+      "task": "等待指派任務...",
+      "progress": 0,
+      "updatedAt": "",
+      "tasks": [
+        {
+          "id": "default",
+          "task": "等待指派任務...",
+          "status": "idle",
+          "progress": 0,
+          "updatedAt": ""
+        }
+      ]
+    },
+    {
+      "id": "gemini",
+      "name": "Gemini",
+      "status": "idle",
+      "task": "等待指派任務...",
+      "progress": 0,
+      "updatedAt": "",
+      "tasks": [
+        {
+          "id": "default",
+          "task": "等待指派任務...",
+          "status": "idle",
+          "progress": 0,
+          "updatedAt": ""
+        }
+      ]
+    },
+    {
+      "id": "muse",
+      "name": "Muse",
+      "status": "idle",
+      "task": "等待指派任務...",
+      "progress": 0,
+      "updatedAt": "",
+      "tasks": [
+        {
+          "id": "default",
+          "task": "等待指派任務...",
+          "status": "idle",
+          "progress": 0,
+          "updatedAt": ""
+        }
+      ]
+    }
+  ]
+}

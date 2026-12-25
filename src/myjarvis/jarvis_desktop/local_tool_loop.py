@@ -402,6 +402,8 @@ async def run_local_tool_loop(
         model_name = resp.get("model_name") or model_name
         choices = resp.get("choices") or []
         msg = choices[0].get("message", {}) if choices else {}
+        if msg.get("reasoning_content"):
+            yield {"type": "thought", "text": str(msg["reasoning_content"])}
         tool_calls = msg.get("tool_calls") or []
 
         if not tool_calls:
@@ -610,6 +612,8 @@ async def stream_local_tool_loop(
         model_name = resp.get("model_name") or model_name
         choices = resp.get("choices") or []
         msg = choices[0].get("message", {}) if choices else {}
+        if msg.get("reasoning_content"):
+            yield {"type": "thought", "text": str(msg["reasoning_content"])}
         tool_calls = msg.get("tool_calls") or []
 
         if not tool_calls:
@@ -744,6 +748,11 @@ async def stream_local_tool_loop(
                 if item.get("type") == "meta":
                     model_name = item.get("model_name") or model_name
                     continue
+                if item.get("type") == "thought":
+                    th = str(item.get("text") or "")
+                    if th:
+                        yield {"type": "thought", "text": th}
+                    continue
                 if item.get("type") != "delta":
                     continue
                 chunk = str(item.get("text") or "")
@@ -751,12 +760,19 @@ async def stream_local_tool_loop(
                     continue
                 if "<think>" in chunk:
                     in_think = True
-                    chunk = chunk.split("<think>", 1)[0]
+                    before, after = chunk.split("<think>", 1)
+                    if after:
+                        yield {"type": "thought", "text": after}
+                    chunk = before
                 if in_think:
                     if "</think>" in chunk:
                         in_think = False
-                        chunk = chunk.split("</think>", 1)[1]
+                        th_part, chunk = chunk.split("</think>", 1)
+                        if th_part:
+                            yield {"type": "thought", "text": th_part}
                     else:
+                        if chunk:
+                            yield {"type": "thought", "text": chunk}
                         continue
                 if chunk:
                     full_reply += chunk

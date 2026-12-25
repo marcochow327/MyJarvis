@@ -1,11 +1,45 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Play, RefreshCw, Search, ShieldAlert, ShieldCheck, Sparkles, Terminal } from 'lucide-react';
 import { jarvisFetch } from './apiClient';
-import type { PrivacyMode, SkillInputProperty, SkillManifestItem, SkillRunResponse } from './types';
+import type { HoloVisual, PrivacyMode, SkillInputProperty, SkillManifestItem, SkillRunResponse } from './types';
 
 interface SkillsWorkspaceProps {
   privacyMode: PrivacyMode;
   onSendResultToChat?: (summary: string) => void;
+  onProjectVisual?: (visual: HoloVisual) => void;
+}
+
+export function extractVisualFromSkillResult(res: SkillRunResponse | null): HoloVisual | null {
+  if (!res?.ok || !res.structured || typeof res.structured !== 'object') return null;
+  const s = res.structured as Record<string, unknown>;
+  const glbPath = typeof s.glb_path === 'string' ? s.glb_path.trim() : '';
+  if (glbPath && /\.(glb|gltf)$/i.test(glbPath)) {
+    const prev = [s.eyelevel_path, s.minimap_path, s.preview_path, s.render_path].find(
+      (v): v is string => typeof v === 'string' && v.trim().length > 0,
+    );
+    return {
+      kind: 'model3d',
+      title: `3D 模型預覽 · ${res.skill}`,
+      glb_url: `/api/jarvis/media/file?path=${encodeURIComponent(glbPath)}`,
+      preview_src: prev ? `/api/jarvis/media/file?path=${encodeURIComponent(prev)}` : undefined,
+      file_path: glbPath,
+      skill: res.skill,
+      engine: typeof s.engine === 'string' ? s.engine : undefined,
+    };
+  }
+  for (const key of ['image_path', 'output_path', 'render_path', 'minimap_path', 'preview_path']) {
+    const imgPath = typeof s[key] === 'string' ? (s[key] as string).trim() : '';
+    if (imgPath && /\.(png|jpe?g|webp)$/i.test(imgPath)) {
+      return {
+        kind: 'image',
+        title: `本機生成圖像 · ${res.skill}`,
+        src: `/api/jarvis/media/file?path=${encodeURIComponent(imgPath)}`,
+        file_path: imgPath,
+        skill: res.skill,
+      };
+    }
+  }
+  return null;
 }
 
 type SafetyFilter = 'all' | 'offline' | 'read_only' | 'reversible' | 'approval_gated';
@@ -82,7 +116,7 @@ export function filterSkills(
   });
 }
 
-export function SkillsWorkspace({ privacyMode, onSendResultToChat }: SkillsWorkspaceProps) {
+export function SkillsWorkspace({ privacyMode, onSendResultToChat, onProjectVisual }: SkillsWorkspaceProps) {
   const [skills, setSkills] = useState<SkillManifestItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -97,6 +131,31 @@ export function SkillsWorkspace({ privacyMode, onSendResultToChat }: SkillsWorks
   const [approved, setApproved] = useState(false);
   const [running, setRunning] = useState(false);
   const [runResult, setRunResult] = useState<SkillRunResponse | null>(null);
+  const [autoGoal, setAutoGoal] = useState('');
+  const [autoBusy, setAutoBusy] = useState(false);
+  const [autoResult, setAutoResult] = useState<Record<string, unknown> | null>(null);
+
+  const runVisual = useMemo(() => extractVisualFromSkillResult(runResult), [runResult]);
+
+  const handleAutonomy = async (mode: 'plan' | 'run') => {
+    const g = autoGoal.trim();
+    if (!g) return;
+    setAutoBusy(true);
+    setAutoResult(null);
+    try {
+      const r = await jarvisFetch(`/api/jarvis/autonomy/${mode}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ goal: g, approved: mode === 'run' }),
+      });
+      const d = await r.json().catch(() => ({}));
+      setAutoResult(d);
+    } catch (e) {
+      setAutoResult({ ok: false, error: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setAutoBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (privacyMode === 'strict') setLocalOnly(true);
@@ -493,6 +552,15 @@ export function SkillsWorkspace({ privacyMode, onSendResultToChat }: SkillsWorks
                     送至對話總結
                   </button>
                 )}
+                {runVisual && onProjectVisual && (
+                  <button
+                    type="button"
+                    onClick={() => onProjectVisual(runVisual)}
+                    className="rounded-lg border border-violet-500/45 bg-violet-500/15 px-3 py-2 text-xs font-semibold text-violet-200 hover:bg-violet-500/25"
+                  >
+                    投影至全息區
+                  </button>
+                )}
               </div>
 
               {runResult && (
@@ -541,6 +609,42 @@ export function SkillsWorkspace({ privacyMode, onSendResultToChat }: SkillsWorks
           )}
         </div>
       </div>
+
+      <details className="rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2 text-xs">
+        <summary className="cursor-pointer select-none font-semibold text-cyan-300">
+          離線多步驟任務規劃（Agentic Plan → Run）
+        </summary>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            value={autoGoal}
+            onChange={(e) => setAutoGoal(e.target.value)}
+            placeholder="輸入多步驟目標（例如：建立角色 glb 並檢查骨骼）..."
+            className="min-w-[240px] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-cyan-500"
+          />
+          <button
+            type="button"
+            disabled={autoBusy || !autoGoal.trim()}
+            onClick={() => void handleAutonomy('plan')}
+            className="rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-40"
+          >
+            預覽計劃
+          </button>
+          <button
+            type="button"
+            disabled={autoBusy || !autoGoal.trim()}
+            onClick={() => void handleAutonomy('run')}
+            className="rounded-lg bg-cyan-500 px-2.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-400 disabled:opacity-40"
+          >
+            執行工作流
+          </button>
+        </div>
+        {autoResult && (
+          <pre className="jarvis-font-mono mt-2 max-h-36 overflow-auto rounded border border-slate-800 bg-slate-950/80 p-2 text-[11px] text-slate-300">
+            {JSON.stringify(autoResult, null, 2)}
+          </pre>
+        )}
+      </details>
     </div>
   );
 }

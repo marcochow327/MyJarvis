@@ -6,9 +6,13 @@ import re
 from typing import Any
 
 
-def _clean_prose(text: str, max_chars: int = 240) -> str:
+def _normalize_prose(text: str) -> str:
     t = re.sub(r"(?:^|\n)\s*Google(?:\s*天氣|\s*天气)?\s*(?=\n|$)", "\n", text or "", flags=re.IGNORECASE)
-    t = re.sub(r"\n{3,}", "\n\n", t).strip()
+    return re.sub(r"\n{3,}", "\n\n", t).strip()
+
+
+def _clean_prose(text: str, max_chars: int = 240) -> str:
+    t = _normalize_prose(text)
     if len(t) <= max_chars:
         return t
     cut = t[:max_chars]
@@ -240,22 +244,26 @@ def extract_visual_and_clean_reply(
     for dv in dom_visuals or []:
         if dv.get("kind") == "table" and dv.get("headers") and dv.get("rows"):
             vis = _table_to_visual(dv.get("title") or user_query[:24], dv["headers"], dv["rows"])
-            short = _clean_prose(reply, max_chars=200) or "已將圖表數據投影至中央全息檢視區。"
-            return {"reply": short, "spoken_text": short[:160], "visual": vis}
+            full_txt = _normalize_prose(reply) or "已將圖表數據投影至中央全息檢視區。"
+            spoken = _clean_prose(full_txt, max_chars=200)
+            return {"reply": full_txt, "spoken_text": spoken[:160], "visual": vis}
         if dv.get("kind") == "image" and dv.get("src"):
-            short = _clean_prose(reply, max_chars=200) or "已將圖表影像投影至中央全息檢視區。"
+            full_txt = _normalize_prose(reply) or "已將圖表影像投影至中央全息檢視區。"
+            spoken = _clean_prose(full_txt, max_chars=200)
             return {
-                "reply": short,
-                "spoken_text": short[:160],
+                "reply": full_txt,
+                "spoken_text": spoken[:160],
                 "visual": {"kind": "image", "title": dv.get("title") or "全息圖表投影", "src": dv["src"]},
             }
 
     # 3. Markdown 表格
     md_vis, md_short = _extract_markdown_table(reply, user_query)
     if md_vis is not None:
-        return {"reply": md_short, "spoken_text": md_short[:160], "visual": md_vis}
+        full_txt = _normalize_prose(reply) or md_short
+        return {"reply": full_txt, "spoken_text": md_short[:160], "visual": md_vis}
 
-    # 4. 結構化數據列表
+    # 4. 結構化數據列表 / 一般回覆（保留完整文字，僅精簡語音朗讀）
     metrics_vis = _extract_metrics(reply, user_query)
-    short = _clean_prose(reply, max_chars=240)
-    return {"reply": short, "spoken_text": short[:160], "visual": metrics_vis}
+    full_txt = _normalize_prose(reply)
+    spoken = _clean_prose(full_txt, max_chars=200)
+    return {"reply": full_txt, "spoken_text": spoken[:160], "visual": metrics_vis}

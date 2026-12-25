@@ -279,6 +279,20 @@ class CommandRouter:
                     subprocess.Popen([exe])  # noqa: S603
                     self._record({"kind": "whitelist", "title": f"開啟程式 {exe}", "status": "done", "detail": q})
                     return {"kind": "whitelist", "reply": f"已開啟白名單程式：{exe}。", "ui_event": None}
+            site_aliases = {
+                "youtube": ("YouTube", "https://www.youtube.com"),
+                "google": ("Google", "https://www.google.com"),
+                "github": ("GitHub", "https://github.com"),
+                "wikipedia": ("Wikipedia", "https://zh.wikipedia.org"),
+                "維基百科": ("維基百科", "https://zh.wikipedia.org"),
+            }
+            for alias, (label, url) in site_aliases.items():
+                if alias in low:
+                    import webbrowser
+
+                    webbrowser.open(url)
+                    self._record({"kind": "whitelist", "title": f"開啟網站 {label}", "status": "done", "detail": url})
+                    return {"kind": "whitelist", "reply": f"已為你打開 {label}。", "ui_event": None}
 
         # 6. 非白名單電腦操作 → 交由 OpenUltron Pilot，必須先確認
         if _PILOT_HINT_RE.search(q):
@@ -407,6 +421,7 @@ class CommandRouter:
 
         if item.get("kind") == "skill_confirm" and self._skills is not None:
             import json as _json
+            from myjarvis.jarvis_desktop.local_tool_loop import extract_tool_visual
 
             item["status"] = "running"
             try:
@@ -415,8 +430,11 @@ class CommandRouter:
                 ok = bool(res.get("ok"))
                 item["status"] = "done" if ok else "error"
                 msg = str(res.get("content") or res.get("error") or "技能執行完成。")
+                vis = extract_tool_visual(
+                    [{"skill": payload["skill"], "ok": ok, "structured": res.get("structured") or {}}]
+                )
                 self._record({"kind": "skill", "title": item["title"], "status": item["status"], "detail": msg[:160]})
-                return {"status": item["status"], "reply": msg}
+                return {"status": item["status"], "reply": msg, "visual": vis}
             except Exception as exc:
                 item["status"] = "error"
                 self._record({"kind": "skill", "title": item["title"], "status": "error", "detail": str(exc)})

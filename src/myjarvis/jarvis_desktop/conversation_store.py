@@ -47,10 +47,20 @@ class ConversationStore:
                     elapsed_ms INTEGER DEFAULT 0,
                     plan_id TEXT DEFAULT '',
                     route_reason TEXT DEFAULT '',
+                    thoughts TEXT DEFAULT '',
+                    steps_json TEXT DEFAULT '',
                     created_at TEXT NOT NULL
                 )
                 """
             )
+            for col_sql in (
+                "ALTER TABLE messages ADD COLUMN thoughts TEXT DEFAULT ''",
+                "ALTER TABLE messages ADD COLUMN steps_json TEXT DEFAULT ''",
+            ):
+                try:
+                    self._conn.execute(col_sql)
+                except sqlite3.OperationalError:
+                    pass
             self._conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, created_at)"
             )
@@ -119,7 +129,7 @@ class ConversationStore:
                 return None
             mrows = self._conn.execute(
                 """
-                SELECT id, role, text, spoken_text, visual_json, model, elapsed_ms, plan_id, route_reason, created_at
+                SELECT id, role, text, spoken_text, visual_json, model, elapsed_ms, plan_id, route_reason, thoughts, steps_json, created_at
                 FROM messages
                 WHERE conversation_id = ?
                 ORDER BY rowid ASC
@@ -134,6 +144,12 @@ class ConversationStore:
                     vis = json.loads(r["visual_json"])
                 except ValueError:
                     vis = None
+            steps_val = None
+            if r["steps_json"]:
+                try:
+                    steps_val = json.loads(r["steps_json"])
+                except ValueError:
+                    steps_val = None
             msgs.append(
                 {
                     "id": r["id"],
@@ -145,6 +161,8 @@ class ConversationStore:
                     "elapsed_ms": int(r["elapsed_ms"] or 0),
                     "plan_id": r["plan_id"] or "",
                     "route_reason": r["route_reason"] or "",
+                    "thoughts": r["thoughts"] or "",
+                    "steps": steps_val or [],
                     "created_at": r["created_at"],
                 }
             )
@@ -189,11 +207,14 @@ class ConversationStore:
         elapsed_ms: int = 0,
         plan_id: str = "",
         route_reason: str = "",
+        thoughts: str = "",
+        steps: list[dict[str, Any]] | None = None,
         msg_id: str | None = None,
     ) -> dict[str, Any]:
         mid = (msg_id or "").strip() or uuid.uuid4().hex[:12]
         now = time.strftime("%Y-%m-%d %H:%M:%S")
         vis_json = json.dumps(visual, ensure_ascii=False) if visual else ""
+        steps_json = json.dumps(steps, ensure_ascii=False) if steps else ""
         with self._lock:
             crow = self._conn.execute(
                 "SELECT id, title FROM conversations WHERE id = ?",
@@ -218,8 +239,8 @@ class ConversationStore:
                 """
                 INSERT INTO messages (
                     id, conversation_id, role, text, spoken_text, visual_json,
-                    model, elapsed_ms, plan_id, route_reason, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    model, elapsed_ms, plan_id, route_reason, thoughts, steps_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     mid,
@@ -232,6 +253,8 @@ class ConversationStore:
                     int(elapsed_ms or 0),
                     plan_id,
                     route_reason,
+                    thoughts or "",
+                    steps_json,
                     now,
                 ),
             )
@@ -247,6 +270,8 @@ class ConversationStore:
             "elapsed_ms": int(elapsed_ms or 0),
             "plan_id": plan_id,
             "route_reason": route_reason,
+            "thoughts": thoughts or "",
+            "steps": steps or [],
             "created_at": now,
         }
 

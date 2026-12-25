@@ -173,6 +173,13 @@ export interface TTSStatus {
   cosyvoice_device?: string;
 }
 
+export interface AgentStep {
+  id: string;
+  label: string;
+  status: 'pending' | 'running' | 'done' | 'error';
+  detail?: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -184,6 +191,8 @@ export interface ChatMessage {
   elapsed_ms?: number;
   plan_id?: string;
   route_reason?: string;
+  thoughts?: string;
+  steps?: AgentStep[];
 }
 
 export interface ConversationSummary {

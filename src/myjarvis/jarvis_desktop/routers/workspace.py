@@ -113,8 +113,13 @@ async def test_web_search(request: Request) -> dict[str, Any]:
 def _capture_screen_data_url() -> str:
     try:
         from PIL import ImageGrab
-    except ImportError as exc:
-        raise RuntimeError("未安裝 Pillow，無法擷取本機螢幕。") from exc
+    except ImportError:
+        from myjarvis.jarvis_desktop.screen_inspect_skill import capture_screen_snapshot
+
+        snap = capture_screen_snapshot(note="vision_capture")
+        if snap.get("ok") and snap.get("data_url"):
+            return str(snap["data_url"])
+        raise RuntimeError(str(snap.get("error") or "螢幕截圖失敗"))
 
     img = ImageGrab.grab(all_screens=False)
     if img.mode != "RGB":

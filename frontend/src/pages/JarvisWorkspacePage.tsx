@@ -208,6 +208,8 @@ export function JarvisWorkspacePage() {
         elapsed_ms: typeof m.elapsed_ms === 'number' ? m.elapsed_ms : undefined,
         plan_id: m.plan_id ? String(m.plan_id) : undefined,
         route_reason: m.route_reason ? String(m.route_reason) : undefined,
+        thoughts: m.thoughts ? String(m.thoughts) : undefined,
+        steps: Array.isArray(m.steps) ? m.steps : undefined,
       })),
     );
   }, [setActiveConversationId, setMessages]);
@@ -596,7 +598,30 @@ export function JarvisWorkspacePage() {
             } catch {
               continue;
             }
-            if (currentEv === 'tool_start') {
+            if (currentEv === 'step' && payload.id) {
+              setMessages((prev) =>
+                prev.map((m) => {
+                  if (m.id !== streamMsgId) return m;
+                  const steps = [...(m.steps ?? [])];
+                  const idx = steps.findIndex((s) => s.id === payload.id);
+                  const nextStep = {
+                    id: String(payload.id),
+                    label: String(payload.label || ''),
+                    status: (payload.status || 'running') as 'pending' | 'running' | 'done' | 'error',
+                    detail: payload.detail ? String(payload.detail) : undefined,
+                  };
+                  if (idx >= 0) steps[idx] = nextStep;
+                  else steps.push(nextStep);
+                  return { ...m, steps };
+                }),
+              );
+            } else if (currentEv === 'thought' && payload.delta) {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === streamMsgId ? { ...m, thoughts: (m.thoughts ?? '') + String(payload.delta) } : m,
+                ),
+              );
+            } else if (currentEv === 'tool_start') {
               const sks = Array.isArray(payload.skills) ? payload.skills.join(', ') : '';
               setPlannedText(sks ? `執行本機技能：${sks}...` : '執行本機技能中...');
             } else if (currentEv === 'tool_done') {
@@ -672,6 +697,8 @@ export function JarvisWorkspacePage() {
                         model: payload.model,
                         elapsed_ms: payload.elapsed_ms,
                         route_reason: payload.route_reason,
+                        steps: Array.isArray(payload.steps) ? payload.steps : m.steps,
+                        thoughts: typeof payload.thoughts === 'string' && payload.thoughts ? payload.thoughts : m.thoughts,
                       }
                     : m,
                 ),
@@ -759,7 +786,17 @@ export function JarvisWorkspacePage() {
     });
     const data = await r.json();
     setDoneText(data.reply || (approved ? 'Pilot 完成' : '已取消'));
-    setMessages((prev) => [...prev, { id: `${Date.now()}-p`, role: 'assistant', text: data.reply || '' }]);
+    const vis = data.visual as HoloVisual | undefined;
+    const enrichedVisual: HoloVisual | null = vis
+      ? { ...vis, id: `${Date.now()}-pv`, timestamp: new Date().toLocaleTimeString() }
+      : null;
+    if (enrichedVisual) {
+      pushVisual(enrichedVisual);
+    }
+    setMessages((prev) => [
+      ...prev,
+      { id: `${Date.now()}-p`, role: 'assistant', text: data.reply || '', visual: enrichedVisual },
+    ]);
   }, [pendingAction]);
 
   useEffect(() => {
@@ -1081,6 +1118,11 @@ export function JarvisWorkspacePage() {
             <SkillsWorkspace
               privacyMode={privacyMode}
               onSendResultToChat={(summary) => void sendPrompt(summary)}
+              onProjectVisual={(v) => {
+                pushVisual(v);
+                setDeckSubView('data');
+                setWorkspace('holo');
+              }}
             />
           )}
           {workspace === 'models' && (
@@ -1204,6 +1246,37 @@ export function JarvisWorkspacePage() {
                     : 'mr-4 border border-cyan-500/20 bg-slate-900/85 text-slate-100'
                 }`}
               >
+                <div className="mb-1.5 flex flex-col gap-1">
+                  {m.role === 'assistant' && m.steps && m.steps.length > 0 && (
+                    <div className="rounded border border-cyan-500/20 bg-slate-950/60 px-2 py-1 text-[10px] text-slate-300">
+                      {m.steps.map((st) => (
+                        <div key={st.id} className="flex items-center gap-1.5 py-0.5">
+                          <span
+                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                              st.status === 'done'
+                                ? 'bg-emerald-400'
+                                : st.status === 'error'
+                                  ? 'bg-rose-400'
+                                  : 'bg-amber-400 animate-pulse'
+                            }`}
+                          />
+                          <span className="truncate">{st.label}</span>
+                          {st.detail && <span className="ml-auto shrink-0 text-slate-500">{st.detail}</span>}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {m.role === 'assistant' && m.thoughts && m.thoughts.trim().length > 0 && (
+                    <details className="rounded border border-violet-500/25 bg-violet-950/20 px-2 py-1 text-[10px] text-violet-200/90">
+                      <summary className="cursor-pointer select-none font-medium text-violet-300">
+                        思考過程
+                      </summary>
+                      <div className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-violet-100/80">
+                        {m.thoughts}
+                      </div>
+                    </details>
+                  )}
+                </div>
                 <div className="whitespace-pre-wrap break-words select-text">{m.text}</div>
                 <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-slate-400">
                   {m.role === 'assistant' ? (
@@ -1257,10 +1330,12 @@ export function JarvisWorkspacePage() {
                         type="button"
                         title="讚好（記錄為優質範例）"
                         onClick={() => {
+                          const idx = messages.findIndex((x) => x.id === m.id);
+                          const prevUser = messages.slice(0, idx).reverse().find((x) => x.role === 'user');
                           void jarvisFetch('/api/jarvis/feedback', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ rating: 'up', prompt: '', reply: m.text, model: m.model || '' }),
+                            body: JSON.stringify({ rating: 'up', prompt: prevUser?.text || '', reply: m.text, model: m.model || '' }),
                           });
                         }}
                         className="rounded border border-slate-700 bg-slate-900/80 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300"
@@ -1271,10 +1346,12 @@ export function JarvisWorkspacePage() {
                         type="button"
                         title="需改進（記錄至本機訓練佇列）"
                         onClick={() => {
+                          const idx = messages.findIndex((x) => x.id === m.id);
+                          const prevUser = messages.slice(0, idx).reverse().find((x) => x.role === 'user');
                           void jarvisFetch('/api/jarvis/feedback', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ rating: 'down', prompt: '', reply: m.text, model: m.model || '' }),
+                            body: JSON.stringify({ rating: 'down', prompt: prevUser?.text || '', reply: m.text, model: m.model || '' }),
                           });
                         }}
                         className="rounded border border-slate-700 bg-slate-900/80 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-rose-500/40 hover:text-rose-300"
